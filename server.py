@@ -14,10 +14,12 @@ import io
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import pandas as pd
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -32,6 +34,7 @@ from engine import (
     compute_all,
     compute_floor_lookup,
     find_matching_col,
+    norm_key,
     parse_config,
     parse_raw,
 )
@@ -48,43 +51,81 @@ from export_excel import (
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-app = FastAPI(title="India Automotives — Warehouse Incentive Tracker API", version="2.0.0")
-
 # ---------------------------------------------------------------------------
-# Thread-Safe In-Memory Cache (Huge facts: 30 min | Master tables: 15 sec)
+# Thread-Safe In-Memory Cache (Huge facts: 30 min | Master: 5 min | Payloads)
 # ---------------------------------------------------------------------------
 
 _CACHE_LOCK = threading.Lock()
 _CACHE: Dict[str, Any] = {
     "facts": None,
     "facts_ts": 0.0,
+    "facts_ver": 0,
     "stock_index": None,
     "master": None,
     "master_ts": 0.0,
+    "master_ver": 0,
     "counts": None,
     "counts_ts": 0.0,
+    "payloads": {},  # (from_date, to_date, facts_ver, master_ver) -> dict
 }
 
 FACTS_TTL = 1800.0   # 30 minutes
-MASTER_TTL = 15.0    # 15 seconds
-COUNTS_TTL = 30.0    # 30 seconds
+MASTER_TTL = 300.0   # 5 minutes (all admin/config edits invalidate immediately)
+COUNTS_TTL = 120.0   # 2 minutes
 
 
 def _invalidate_all() -> None:
     with _CACHE_LOCK:
         _CACHE["facts"] = None
         _CACHE["facts_ts"] = 0.0
+        _CACHE["facts_ver"] += 1
         _CACHE["stock_index"] = None
         _CACHE["master"] = None
         _CACHE["master_ts"] = 0.0
+        _CACHE["master_ver"] += 1
         _CACHE["counts"] = None
         _CACHE["counts_ts"] = 0.0
+        _CACHE["payloads"].clear()
 
 
 def _invalidate_master() -> None:
     with _CACHE_LOCK:
         _CACHE["master"] = None
         _CACHE["master_ts"] = 0.0
+        _CACHE["master_ver"] += 1
+        _CACHE["payloads"].clear()
+
+
+def _filter_active_bill_df(raw_df: pd.DataFrame, bill_df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Pre-filter 100k+ row bill_data down to ONLY rows whose normalized doc_no
+    exists in raw_data. Cuts every recalculation & unmapped scan by ~4x!
+    """
+    if raw_df.empty or bill_df.empty:
+        return bill_df
+    c_raw_bill = find_matching_col(list(raw_df.columns), ["bill_no", "BILL NO", "BILL NO."])
+    c_doc = find_matching_col(list(bill_df.columns), ["doc_no", "DOC NO.", "DOC NO", "DOCUMENT NUM", "BILL NO"])
+    if not c_raw_bill or not c_doc:
+        return bill_df
+
+    raw_bills = {norm_key(v) for v in raw_df[c_raw_bill].tolist() if v is not None}
+    raw_bills.discard("")
+    if not raw_bills:
+        return bill_df.iloc[0:0]
+
+    docs = bill_df[c_doc].tolist()
+    key_cache: Dict[Any, str] = {}
+    keep_mask = []
+    for dv in docs:
+        if dv is None:
+            keep_mask.append(False)
+            continue
+        k = key_cache.get(dv)
+        if k is None:
+            k = norm_key(dv)
+            key_cache[dv] = k
+        keep_mask.append(k in raw_bills)
+    return bill_df.loc[keep_mask].reset_index(drop=True)
 
 
 def _get_facts(force: bool = False) -> Dict[str, Any]:
@@ -94,30 +135,41 @@ def _get_facts(force: bool = False) -> Dict[str, Any]:
             return _CACHE["facts"]
 
     db.get_client()
+    # Fetch raw_data, stock_transfer, stock_data first (small), and bill_data alongside
     with ThreadPoolExecutor(max_workers=4) as pool:
         f_raw = pool.submit(db.fetch_dataframe, "raw_data", 1000, True)
         f_bill = pool.submit(db.fetch_dataframe, "bill_data", 1000, True)
         f_trf = pool.submit(db.fetch_dataframe, "stock_transfer", 1000, True)
         f_stk = pool.submit(db.fetch_dataframe, "stock_data", 1000, True)
-        facts = {
-            "raw_df": f_raw.result(),
-            "bill_df": f_bill.result(),
-            "transfer_df": f_trf.result(),
-            "stock_df": f_stk.result(),
-        }
-    stock_idx = build_stock_index(facts["stock_df"])
+        raw_df = f_raw.result()
+        bill_df = f_bill.result()
+        transfer_df = f_trf.result()
+        stock_df = f_stk.result()
+
+    # Pre-index stock & pre-filter bill_data ONCE per load!
+    active_bill_df = _filter_active_bill_df(raw_df, bill_df)
+    stock_idx = build_stock_index(stock_df)
+
+    facts = {
+        "raw_df": raw_df,
+        "bill_df": active_bill_df,
+        "transfer_df": transfer_df,
+        "stock_df": stock_df,
+    }
 
     with _CACHE_LOCK:
         _CACHE["facts"] = facts
         _CACHE["facts_ts"] = time.time()
+        _CACHE["facts_ver"] += 1
         _CACHE["stock_index"] = stock_idx
         _CACHE["counts"] = {
-            "raw_data": int(len(facts["raw_df"])),
-            "bill_data": int(len(facts["bill_df"])),
-            "stock_transfer": int(len(facts["transfer_df"])),
-            "stock_data": int(len(facts["stock_df"])),
+            "raw_data": int(len(raw_df)),
+            "bill_data": int(len(bill_df)),
+            "stock_transfer": int(len(transfer_df)),
+            "stock_data": int(len(stock_df)),
         }
         _CACHE["counts_ts"] = time.time()
+        _CACHE["payloads"].clear()
     return facts
 
 
@@ -153,6 +205,8 @@ def _get_master(force: bool = False) -> Dict[str, Any]:
     with _CACHE_LOCK:
         _CACHE["master"] = master
         _CACHE["master_ts"] = time.time()
+        _CACHE["master_ver"] += 1
+        _CACHE["payloads"].clear()
     return master
 
 
@@ -172,6 +226,14 @@ def _compute_payload(from_date: str = "", to_date: str = "", force: bool = False
     t0 = time.perf_counter()
     facts = _get_facts(force=force)
     master = _get_master(force=force)
+
+    with _CACHE_LOCK:
+        cache_key = (from_date, to_date, _CACHE["facts_ver"], _CACHE["master_ver"])
+        if not force and cache_key in _CACHE["payloads"]:
+            cached = dict(_CACHE["payloads"][cache_key])
+            cached["loadMs"] = max(1, int((time.perf_counter() - t0) * 1000))
+            return cached
+
     stock_idx = _get_stock_index()
 
     cfg = parse_config(master["config_rows"])
@@ -211,7 +273,7 @@ def _compute_payload(from_date: str = "", to_date: str = "", force: bool = False
 
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
 
-    return {
+    payload = {
         "empty": bool(facts["raw_df"].empty),
         "loadMs": elapsed_ms,
         "dateRange": {"from": date_min, "to": date_max},
@@ -239,6 +301,33 @@ def _compute_payload(from_date: str = "", to_date: str = "", force: bool = False
         "floorShares": master["floor_config"],
         "binnerWorkforce": master["binner_workforce"],
     }
+
+    with _CACHE_LOCK:
+        if len(_CACHE["payloads"]) > 16:
+            _CACHE["payloads"].clear()
+        _CACHE["payloads"][cache_key] = payload
+    return payload
+
+
+def _warm_cache_bg() -> None:
+    try:
+        if db.is_configured():
+            _compute_payload()
+    except Exception:
+        pass
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    threading.Thread(target=_warm_cache_bg, daemon=True).start()
+    yield
+
+
+app = FastAPI(
+    title="India Automotives — Warehouse Incentive Tracker API",
+    version="2.0.0",
+    lifespan=lifespan,
+)
 
 
 def _apply_api_filters(

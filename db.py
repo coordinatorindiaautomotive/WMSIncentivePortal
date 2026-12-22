@@ -260,9 +260,15 @@ def fetch_dataframe(
     use_projection: bool = True,
 ) -> pd.DataFrame:
     """Fetch an entire Supabase table as a pandas DataFrame (stripping internal DB id)."""
-    order_col = "parameter" if table_name == "config" else "id"
+    # bill_data & stock_transfer are purely additive lookups; skipping ORDER BY id speeds up 100k+ row scans
+    if table_name == "config":
+        order_col: Optional[str] = "parameter"
+    elif table_name in ("bill_data", "stock_transfer"):
+        order_col = None
+    else:
+        order_col = "id"
     select_cols = _TABLE_SELECT_COLS.get(table_name, "*") if use_projection else "*"
-    rows = fetch_all(table_name, page_size=page_size, order_col=order_col, select_cols=select_cols)
+    rows = fetch_all(table_name, page_size=page_size, order_col=order_col, select_cols=select_cols, max_workers=8)
     if not rows:
         return pd.DataFrame()
     df = pd.DataFrame(rows)

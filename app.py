@@ -940,13 +940,36 @@ st.markdown(CORPORATE_CSS, unsafe_allow_html=True)
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def load_all_tables() -> Dict[str, Any]:
-    """Load all 8 Supabase tables concurrently with column projection (5x-8x faster)."""
-    return db.fetch_all_tables_parallel()
+    """Load all 8 Supabase tables concurrently + pre-filter 100k+ bill_data to active WMS bills."""
+    bundle = db.fetch_all_tables_parallel()
+    raw_df = bundle.get("raw_df", pd.DataFrame())
+    bill_df = bundle.get("bill_df", pd.DataFrame())
+    if not raw_df.empty and not bill_df.empty:
+        c_rb = find_matching_col(list(raw_df.columns), ["bill_no", "BILL NO", "BILL NO."])
+        c_doc = find_matching_col(list(bill_df.columns), ["doc_no", "DOC NO.", "DOC NO", "DOCUMENT NUM", "BILL NO"])
+        if c_rb and c_doc:
+            from engine import norm_key
+            raw_bills = {norm_key(v) for v in raw_df[c_rb].tolist() if v is not None}
+            raw_bills.discard("")
+            if raw_bills:
+                cache_k: Dict[Any, str] = {}
+                mask = []
+                for dv in bill_df[c_doc].tolist():
+                    if dv is None:
+                        mask.append(False)
+                        continue
+                    k = cache_k.get(dv)
+                    if k is None:
+                        k = norm_key(dv)
+                        cache_k[dv] = k
+                    mask.append(k in raw_bills)
+                bundle["bill_df"] = bill_df.loc[mask].reset_index(drop=True)
+    return bundle
 
 
-@st.cache_data(ttl=15, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False)
 def load_master_tables() -> Dict[str, Any]:
-    """Always keep tiny master tables fresh (config, floor_master, floor_config, binner_workforce)."""
+    """Cache tiny master tables for 5 min (all edits/CRUD/Refresh clear immediately)."""
     from concurrent.futures import ThreadPoolExecutor
 
     db.get_client()
