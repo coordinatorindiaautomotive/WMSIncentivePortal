@@ -1031,17 +1031,19 @@ def compute_floor_lookup(
             rule = floor_rules[fl]
             floor_billed = js_round(d_floor_billed.get(fl, 0.0))
             floor_pick = js_round(d_floor_pick.get(fl, 0.0))
+            floor_ff_ratio = (floor_billed / floor_pick) if floor_pick > 0 else 0.0
             floor_rate = rule["rate"] if rule["rate"] > 0 else default_floor_rate
             min_qty = rule["min_qty"]
             min_qty_ok = (not min_qty) or (floor_billed >= min_qty)
-            floor_ok = warehouse_ok and (floor_billed > 0) and min_qty_ok
+            floor_ff_ok = (floor_billed > 0) and (floor_ff_ratio >= min_ratio - 1e-12)
+            floor_ok = floor_ff_ok and min_qty_ok
             floor_pool = js_round(floor_billed * floor_rate) if floor_ok else 0
 
             if floor_ok:
                 status_msg = "Eligible"
             elif floor_billed <= 0:
                 status_msg = "No floor qty"
-            elif not warehouse_ok:
+            elif not floor_ff_ok:
                 status_msg = f"FF% below {min_ratio_pct_label}%"
             else:
                 status_msg = f"Qty below {int(min_qty)}"
@@ -1061,6 +1063,7 @@ def compute_floor_lookup(
                     "wms_ff_ratio": ff_ratio,
                     "floor_pick": floor_pick,
                     "floor_billed": floor_billed,
+                    "floor_ff_ratio": floor_ff_ratio,
                     "rate": floor_rate,
                     "min_qty": int(min_qty),
                     "warehouse_ok": warehouse_ok,
@@ -1097,7 +1100,7 @@ def compute_floor_lookup(
                             "pick": pick_share,
                             "billed": qty_share,
                             "floor_billed": floor_billed,
-                            "ratio": ff_ratio,
+                            "ratio": floor_ff_ratio,
                             "rate": floor_rate,
                             "eligible": floor_ok,
                             "reason": status_msg,

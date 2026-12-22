@@ -159,6 +159,10 @@ th{position:sticky;top:0;background:var(--blueS);font-size:10.5px;font-weight:70
 tbody tr:nth-child(even) td{background:#fafcff}
 tbody tr:hover td{background:var(--blueS)}
 tbody tr.clickable{cursor:pointer}
+.kpi.clickable{cursor:pointer}
+.kpi.clickable:hover{box-shadow:0 10px 24px -10px rgba(30,64,175,.3)}
+.binner-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.bchip{background:var(--purS);color:var(--pur);border:1px solid #ddd6fe;border-radius:99px;padding:2.5px 10px;font-size:11.5px;font-weight:600}
 tfoot td{font-weight:800;position:sticky;bottom:0;background:var(--blueS);border-top:2px solid var(--navy);color:var(--navy)}
 .pill{display:inline-flex;align-items:center;padding:2.5px 9px;border-radius:99px;font-size:11px;font-weight:700}
 .pill.ok{background:var(--grnS);color:var(--grn)}.pill.no{background:var(--redS);color:var(--red)}.pill.ga{background:var(--ambS);color:var(--amb)}.pill.nt{background:#f1f5f9;color:#475569}
@@ -521,10 +525,36 @@ body.busy .ct{opacity:.65;pointer-events:none}
   </div>
 </div>
 
+<!-- Floor 360° Scorecard Modal -->
+<div class="modal" id="floorModal">
+  <div class="mbox">
+    <div class="su blue" id="floorModalHdr">
+      <div><span id="floorName" style="font-size:15px">Floor</span><div class="ss" id="floorSub"></div></div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="btn w sm" id="btnCopyFloor">📋 Copy Summary</button>
+        <button class="btn g" id="btnFloorClose" style="color:#fff">✕</button>
+      </div>
+    </div>
+    <div class="mbody">
+      <div class="mkpis" id="floorKpis"></div>
+      <div class="binner-chips" id="floorBinners"></div>
+      <div class="card" style="padding:12px;margin-bottom:14px;height:210px"><canvas id="floorChart"></canvas></div>
+      <div class="card">
+        <div class="tw" style="max-height:240px">
+          <table>
+            <thead><tr><th class="l">Date</th><th>Floor Pick</th><th>Floor Billed</th><th>Floor FF%</th><th>Pool (₹)</th><th>Per Binner</th><th class="l">Status</th></tr></thead>
+            <tbody id="floorDailyBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script>
 (function(){
 'use strict';
-var D=null,charts=[],empChartInst=null,$=function(id){return document.getElementById(id)};
+var D=null,charts=[],empChartInst=null,floorChartInst=null,$=function(id){return document.getElementById(id)};
 var inr=function(n){return Math.round(n||0).toLocaleString('en-IN')};
 var esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})};
 var fd=function(k){if(!k)return'';var p=k.split('-');return new Date(+p[0],+p[1]-1,+p[2]).toLocaleDateString('en-GB',{day:'2-digit',month:'short'})};
@@ -719,24 +749,27 @@ function renderCharts(){
   var totFB=total(fpRows,'billed_qty');
   var fCols=['#002b5c','#1e40af','#0f766e','#7c3aed','#d97706','#ed1c24'];
   if($('cFloor')){
-    charts.push(new Chart($('cFloor'),{type:'bar',data:{labels:fpRows.map(function(f,i){return '#'+(i+1)+' '+f.floor+' ('+(totFB?((f.billed_qty/totFB)*100).toFixed(1):'0')+'%)'}),datasets:[{label:'Billed Qty',data:fpRows.map(function(f){return Math.round(f.billed_qty||0)}),backgroundColor:fpRows.map(function(f,i){return fCols[i%fCols.length]}),borderRadius:6,barThickness:26}]},options:{indexAxis:'y',responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}}}}));
+    charts.push(new Chart($('cFloor'),{type:'bar',data:{labels:fpRows.map(function(f,i){return '#'+(i+1)+' '+f.floor+' ('+(totFB?((f.billed_qty/totFB)*100).toFixed(1):'0')+'%)'}),datasets:[{label:'Billed Qty',data:fpRows.map(function(f){return Math.round(f.billed_qty||0)}),backgroundColor:fpRows.map(function(f,i){return fCols[i%fCols.length]}),borderRadius:6,barThickness:26}]},options:{indexAxis:'y',responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},onClick:function(e,els){if(els.length){var f=fpRows[els[0].index];if(f)openFloorModal(f.floor)}}}}));
   }
   if($('floorRankCard')){
     var topFloor=fpRows.length?fpRows[0].floor:'—';
     var totFP=total(fpRows,'pick_qty');
     var totFF=totFP?(totFB/totFP):0;
     $('floorRankCard').innerHTML=
-      '<div class="su blue"><span>Floor Billing Ranking</span><span class="ss">Top: '+esc(topFloor)+'</span></div>'+
+      '<div class="su blue"><span>Floor Billing Ranking</span><span class="ss">Top: '+esc(topFloor)+' • click row for 360°</span></div>'+
       '<div class="tw" style="max-height:255px"><table><thead><tr><th class="l">Floor</th><th>Pick Qty</th><th>Billed Qty</th><th>Billing %</th><th>Share %</th><th>Pool (₹)</th><th>Per Binner</th></tr></thead><tbody>'+
       (fpRows.map(function(f,i){
         var sh=totFB?((f.billed_qty/totFB)*100).toFixed(1)+'%':'0%';
         var ff=f.pick_qty?((f.billed_qty/f.pick_qty)*100).toFixed(1)+'%':'0%';
         var badge=i===0?'<span class="pill ok" style="margin-right:5px">#1</span>':'<span style="color:var(--mute);font-weight:700;margin-right:5px">#'+(i+1)+'</span>';
-        return '<tr><td class="l">'+badge+'<b>'+esc(f.floor)+'</b></td><td>'+inr(f.pick_qty)+'</td><td><b>'+inr(f.billed_qty)+'</b></td><td><b>'+ff+'</b></td><td>'+sh+'</td><td>₹'+inr(f.pool_inr)+'</td><td><b style="color:var(--pur)">₹'+inr(f.per_binner_total||0)+'</b></td></tr>';
+        return '<tr class="clickable" data-fl="'+esc(f.floor)+'" title="Click for '+esc(f.floor)+' daily scorecard"><td class="l">'+badge+'<b>'+esc(f.floor)+'</b></td><td>'+inr(f.pick_qty)+'</td><td><b>'+inr(f.billed_qty)+'</b></td><td><b>'+ff+'</b></td><td>'+sh+'</td><td>₹'+inr(f.pool_inr)+'</td><td><b style="color:var(--pur)">₹'+inr(f.per_binner_total||0)+'</b></td></tr>';
       }).join('')||'<tr><td colspan="7" class="empty">No floor billing data yet</td></tr>')+
       '</tbody>'+
       (fpRows.length?'<tfoot><tr><td class="l">TOTAL</td><td>'+inr(totFP)+'</td><td>'+inr(totFB)+'</td><td>'+pct(totFF)+'</td><td>100%</td><td>₹'+inr(total(fpRows,'pool_inr'))+'</td><td></td></tr></tfoot>':'')+
       '</table></div>';
+    [].forEach.call($('floorRankCard').querySelectorAll('tbody tr.clickable'),function(tr){
+      tr.onclick=function(){openFloorModal(tr.getAttribute('data-fl'))};
+    });
   }
 }
 
@@ -773,7 +806,7 @@ function buildTable(host,title,cols,rows,o){
     var cls=function(c){return(c.t==='text'||!c.t)?' class="l"':''};
     var h='<table><thead><tr>'+cols.map(function(c){return '<th data-k="'+c.k+'"'+cls(c)+'>'+esc(c.l)+(st.key===c.k?(st.dir>0?' ▲':' ▼'):'')+'</th>'}).join('')+'</tr></thead><tbody>';
     h+=d.slice(st.page*PER,(st.page+1)*PER).map(function(r){
-      var clickAttr=o.onRow?' class="clickable" data-rn="'+esc(r.name||'')+'" data-rr="'+esc(r.role||o.role||'')+'"':'';
+      var clickAttr=o.onRow?' class="clickable" data-rn="'+esc(r.name||'')+'" data-rr="'+esc(r.role||o.role||'')+'"':(o.onFloorRow?' class="clickable" data-fl="'+esc(r.floor||'')+'"':'');
       return '<tr'+clickAttr+'>'+cols.map(function(c){return '<td'+cls(c)+'>'+showVal(c,r[c.k])+'</td>'}).join('')+'</tr>';
     }).join('');
     if(!d.length)h+='<tr><td class="empty" colspan="'+cols.length+'">No records match active filters</td></tr>';
@@ -783,6 +816,7 @@ function buildTable(host,title,cols,rows,o){
     pg.innerHTML=pages>1?'<button class="btn sm" data-d="-1"'+(st.page?'':' disabled')+'>‹ Prev</button><span>Page '+(st.page+1)+' / '+pages+'</span><button class="btn sm" data-d="1"'+(st.page<pages-1?'':' disabled')+'>Next ›</button>':'';
     [].forEach.call(wrap.querySelectorAll('th[data-k]'),function(th){th.onclick=function(){var k=th.getAttribute('data-k');st.dir=st.key===k?-st.dir:-1;st.key=k;draw()}});
     if(o.onRow)[].forEach.call(wrap.querySelectorAll('tbody tr.clickable'),function(tr){tr.onclick=function(){openEmpModal(tr.getAttribute('data-rn'),tr.getAttribute('data-rr'))}});
+    if(o.onFloorRow)[].forEach.call(wrap.querySelectorAll('tbody tr.clickable'),function(tr){tr.onclick=function(){openFloorModal(tr.getAttribute('data-fl'))}});
   }
   pg.onclick=function(e){var b=e.target.closest('button[data-d]');if(b){st.page+=+b.getAttribute('data-d');draw()}};
   el.querySelector('input').oninput=function(){st.q=this.value.toLowerCase();st.page=0;draw()};
@@ -827,7 +861,19 @@ function renderFloorViews(){
     ((ls.unmapped_qty>0||other)?'<button class="btn sm d" style="margin-left:auto" onclick="window._goTab(\'Unmapped\')">🛠️ Fix Unmapped</button>':'');
 
   var dfStatus=flt(D.dayFloorStatus||[],'Floor Wise');
-  buildTable('t-floor-days','(a) Day-Wise & Floor-Wise Pool Status',[C('date','Date','date'),C('floor','Floor'),C('wms_pick','WMS Pick','int'),C('wms_billed','WMS Billed','int'),C('wms_ff_ratio','WMS FF%','pct'),C('floor_pick','Floor Pick','int'),C('floor_billed','Floor Billed','int',1),C('rate','Rate','rate'),C('binners_count','Binners','int'),C('floor_pool','Pool (₹)','money',1),C('per_binner_inr','Per Binner','money'),C('status','Status','status')],dfStatus,{sort:'date',dir:1,hdr:'navy',sheet:'floor_days',sumAmt:'floor_pool'});
+  buildTable('t-floor-days','(a) Day-Wise & Floor-Wise Pool Status (per-floor FF% eligibility — click row for 360°)',[
+    C('date','Date','date'),
+    C('floor','Floor'),
+    C('floor_pick','Floor Pick','int'),
+    C('floor_billed','Floor Billed','int',1),
+    C('floor_ff_ratio','Floor FF%','pct'),
+    C('wms_ff_ratio','WMS FF%','pct'),
+    C('rate','Rate','rate'),
+    C('binners_count','Binners','int'),
+    C('floor_pool','Pool (₹)','money',1),
+    C('per_binner_inr','Per Binner','money'),
+    C('status','Status','status')
+  ],dfStatus,{sort:'date',dir:1,hdr:'navy',sheet:'floor_days',sumAmt:'floor_pool',onFloorRow:true});
 
   var fpSum=flt(D.floorPoolSummary||[],'Floor Wise').slice().sort(function(a,b){return (b.billed_qty||0)-(a.billed_qty||0)});
   var totAllFB=total(fpSum,'billed_qty');
@@ -835,12 +881,15 @@ function renderFloorViews(){
   $('floorPerfCards').innerHTML=fpSum.map(function(f,i){
     var sh=totAllFB?((f.billed_qty/totAllFB)*100):0;
     var ff=f.pick_qty?((f.billed_qty/f.pick_qty)*100):0;
-    return '<div class="card kpi '+fCls[i%fCls.length]+'">'+
+    return '<div class="card kpi '+fCls[i%fCls.length]+' clickable" data-fl="'+esc(f.floor)+'" title="Click for '+esc(f.floor)+' daily scorecard">'+
       '<div class="kl">'+(i===0?'🏆 #1 TOP FLOOR — ':'#'+(i+1)+' ')+esc(f.floor)+'</div>'+
       '<div class="kv">'+inr(f.billed_qty)+' <span style="font-size:13px;font-weight:600;opacity:.85">qty</span></div>'+
-      '<div class="kf">Billing '+ff.toFixed(1)+'% • Share '+sh.toFixed(1)+'% • Pool ₹'+inr(f.pool_inr)+' • ₹'+inr(f.per_binner_total||0)+'/binner ('+f.binners_count+')</div>'+
+      '<div class="kf">Billing '+ff.toFixed(1)+'% • '+(f.elig_days||0)+'/'+(f.working_days||0)+' days • Pool ₹'+inr(f.pool_inr)+' • ₹'+inr(f.per_binner_total||0)+'/binner</div>'+
       '<div class="kbr"><i style="width:'+Math.min(100,sh)+'%"></i></div></div>';
   }).join('');
+  [].forEach.call($('floorPerfCards').querySelectorAll('.kpi.clickable'),function(card){
+    card.onclick=function(){openFloorModal(card.getAttribute('data-fl'))};
+  });
 
   /* Compact, zero-horizontal-scroll executive Floor-Wise Pool Summary table */
   var fpRowsEnr=fpSum.map(function(f){
@@ -851,7 +900,7 @@ function renderFloorViews(){
     });
   });
   var totAllFP=total(fpRowsEnr,'pick_qty');
-  buildTable('t-floor-summary','(b) Floor-Wise Pool Summary (Ranked by Billed Qty)',[
+  buildTable('t-floor-summary','(b) Floor-Wise Pool Summary (Ranked by Billed Qty — click row for 360°)',[
     C('floor','Floor'),
     C('pick_qty','Pick Qty','int',1),
     C('billed_qty','Billed Qty','int',1),
@@ -862,7 +911,7 @@ function renderFloorViews(){
     C('binners_count','Binners','int',1),
     C('pool_inr','Total Pool (₹)','money',1),
     C('per_binner_total','Per Binner (₹)','money')
-  ],fpRowsEnr,{sort:'billed_qty',hdr:'blue',sheet:'floor_pool',sumAmt:'pool_inr'});
+  ],fpRowsEnr,{sort:'billed_qty',hdr:'blue',sheet:'floor_pool',sumAmt:'pool_inr',onFloorRow:true});
   /* Set accurate Billing % & 100% Share in TOTAL row + hover tooltip for assigned binner names */
   var fpTbl=$('t-floor-summary');
   if(fpTbl&&fpRowsEnr.length){
@@ -916,6 +965,79 @@ function openEmpModal(name,role){
 $('btnEmpClose').onclick=closeOverlays;
 $('btnCopyWa').onclick=function(){
   if(navigator.clipboard)navigator.clipboard.writeText(lastSlipText).then(function(){toast('Slip copied for WhatsApp!')});
+  else toast('Clipboard unavailable','warning');
+};
+
+/* ---- Floor 360 Scorecard Modal ---- */
+var lastFloorText='';
+function openFloorModal(floorName){
+  if(!floorName||!D)return;
+  var rows=(D.dayFloorStatus||[]).filter(function(r){
+    return r.floor===floorName && (!F.month || r.month===F.month);
+  }).sort(function(a,b){return a.date<b.date?-1:1});
+  var pick=total(rows,'floor_pick'),billed=total(rows,'floor_billed'),pool=total(rows,'floor_pool');
+  var perBinner=total(rows,'per_binner_inr');
+  var elig=rows.filter(function(r){return !!r.floor_ok}).length;
+  var ff=pick?billed/pick:0;
+  var assigned=(D.binnerWorkforce||[]).filter(function(b){return b.floor===floorName}).map(function(b){return b.binner_name});
+  var target=CFG.PICKER_MIN_RATIO||0.85;
+  var minPct=Math.round(target*100);
+  var hdrCol=elig>0?(ff>=target?'blue':'navy'):'red';
+  $('floorModalHdr').className='su '+hdrCol;
+  $('floorName').textContent=floorName;
+  $('floorSub').textContent=elig+' / '+rows.length+' eligible days (Floor FF% ≥ '+minPct+'%) • '+assigned.length+' binner(s)';
+  $('floorKpis').innerHTML=
+    '<div class="mk"><span>Total Floor Pool</span><b style="color:var(--grn)">₹'+inr(pool)+'</b></div>'+
+    '<div class="mk"><span>Per Binner (Equal)</span><b style="color:var(--pur)">₹'+inr(perBinner)+'</b></div>'+
+    '<div class="mk"><span>Floor Billed Qty</span><b>'+inr(billed)+'</b></div>'+
+    '<div class="mk"><span>Floor Billing %</span><b style="color:'+(ff>=target?'var(--grn)':'var(--red)')+'">'+pct(ff)+'</b></div>';
+
+  $('floorBinners').innerHTML=assigned.length
+    ?('<span style="font-size:11px;font-weight:700;color:var(--mute);align-self:center;margin-right:2px">BINNERS ('+assigned.length+'):</span>'+assigned.map(function(n){return '<span class="bchip">'+esc(n)+' • ₹'+inr(perBinner)+'</span>'}).join(''))
+    :'<span style="font-size:11.5px;color:var(--mute);font-style:italic">No binners assigned to this floor in Admin Console.</span>';
+
+  lastFloorText='India Automotives — Floor Scorecard\nFloor: '+floorName+'\nEligible Days: '+elig+' / '+rows.length+' (Floor FF% ≥ '+minPct+'%)\nPick Qty: '+inr(pick)+' | Billed Qty: '+inr(billed)+' | Billing %: '+pct(ff)+'\nTotal Floor Pool: ₹'+inr(pool)+'\nBinners ('+assigned.length+'): ₹'+inr(perBinner)+' each'+(assigned.length?'\nTeam: '+assigned.join(', '):'');
+
+  $('floorDailyBody').innerHTML=rows.map(function(r){
+    var fRatio=(r.floor_ff_ratio!==undefined)?r.floor_ff_ratio:(r.floor_pick?r.floor_billed/r.floor_pick:0);
+    return '<tr><td class="l">'+fd(r.date)+'</td><td>'+inr(r.floor_pick)+'</td><td><b>'+inr(r.floor_billed)+'</b></td><td style="color:'+(r.floor_ok?'var(--grn)':'var(--red)')+';font-weight:700">'+pct(fRatio)+'</td><td><b>₹'+inr(r.floor_pool)+'</b></td><td style="color:var(--pur);font-weight:700">₹'+inr(r.per_binner_inr)+'</td><td class="l">'+pill(r.status)+'</td></tr>';
+  }).join('')||'<tr><td colspan="7" class="empty">No daily records for this floor</td></tr>';
+
+  if(floorChartInst)floorChartInst.destroy();
+  floorChartInst=new Chart($('floorChart'),{
+    type:'bar',
+    data:{
+      labels:rows.map(function(r){return fd(r.date)}),
+      datasets:[{
+        label:'Floor Billed Qty',
+        data:rows.map(function(r){return Math.round(r.floor_billed||0)}),
+        backgroundColor:rows.map(function(r){return r.floor_ok?'#059669':'#fca5a5'}),
+        borderRadius:4
+      }]
+    },
+    options:{
+      responsive:true,
+      maintainAspectRatio:false,
+      plugins:{
+        legend:{display:false},
+        tooltip:{
+          callbacks:{
+            label:function(ctx){
+              var r=rows[ctx.dataIndex];
+              var fRatio=(r.floor_ff_ratio!==undefined)?r.floor_ff_ratio:(r.floor_pick?r.floor_billed/r.floor_pick:0);
+              return 'Billed: '+inr(r.floor_billed)+' | FF%: '+pct(fRatio)+' | Pool: ₹'+inr(r.floor_pool)+' ('+r.status+')';
+            }
+          }
+        }
+      }
+    }
+  });
+
+  $('floorModal').classList.add('o');$('ov').classList.add('o');
+}
+$('btnFloorClose').onclick=closeOverlays;
+$('btnCopyFloor').onclick=function(){
+  if(navigator.clipboard)navigator.clipboard.writeText(lastFloorText).then(function(){toast('Floor summary copied for WhatsApp!')});
   else toast('Clipboard unavailable','warning');
 };
 
@@ -1161,7 +1283,7 @@ function fmtIso(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,
 });
 
 /* ---- Global Listeners ---- */
-function closeOverlays(){$('dw').classList.remove('o');$('empModal').classList.remove('o');$('sidebar').classList.remove('o');$('ov').classList.remove('o')}
+function closeOverlays(){$('dw').classList.remove('o');$('empModal').classList.remove('o');$('floorModal').classList.remove('o');$('sidebar').classList.remove('o');$('ov').classList.remove('o')}
 $('menu').onclick=function(){if(window.innerWidth<=900){$('sidebar').classList.toggle('o');$('ov').classList.toggle('o')}else{$('sidebar').classList.toggle('c')}};
 [].forEach.call(document.querySelectorAll('.sbi'),function(el){el.onclick=function(){switchTab(this.getAttribute('data-t'))}});
 $('btnRef').onclick=function(){load(true)};
