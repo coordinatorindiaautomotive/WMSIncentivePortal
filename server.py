@@ -766,6 +766,65 @@ async def api_upload_bin_fixes(file: UploadFile = File(...)):
 # Routes: 4-File Chunked Bulk Uploader
 # ---------------------------------------------------------------------------
 
+class UploadChunkReq(BaseModel):
+    headers: List[str]
+    rows: List[List[Any]]
+    is_first: bool = False
+    is_last: bool = False
+
+
+def _map_df_for_table(table_name: str, df: pd.DataFrame):
+    warnings: List[str] = []
+    if table_name == "raw_data":
+        records, _matched, missing_req = db.map_raw_df(df)
+        if missing_req:
+            warnings.append(f"Missing required WMS columns: {', '.join(missing_req)}")
+        if not records:
+            raise ValueError("No valid WMS rows detected after mapping headers.")
+    elif table_name in ("bill_data", "stock_transfer"):
+        records, detected = db.map_bill_df(df)
+        if not detected["doc_no"] or not detected["part_no"]:
+            raise ValueError(f"Could not detect Doc No / Part No columns. Found: {detected}")
+        if not detected["bill_qty"]:
+            warnings.append("Qty column not found; defaulting qty to 1 per line.")
+    else:
+        records, detected = db.map_stock_df(df)
+        if not detected["bin_location"] or (not detected["part_num"] and not detected["root_part_num"]):
+            raise ValueError(f"Could not detect Part Num & Bin Location columns. Found: {detected}")
+    return records, warnings
+
+
+@app.post("/api/upload-chunk/{table_name}")
+def api_upload_chunk(table_name: str, req: UploadChunkReq):
+    """
+    Fast, timeout-proof chunked upload endpoint.
+    Browser parses Excel/CSV via SheetJS and streams 2,000-row JSON chunks here.
+    Validates headers BEFORE clearing existing table rows on is_first=True.
+    """
+    if table_name not in ("raw_data", "bill_data", "stock_transfer", "stock_data"):
+        raise HTTPException(status_code=400, detail=f"Invalid table name: {table_name}")
+    try:
+        df = pd.DataFrame(req.rows, columns=req.headers) if req.rows else pd.DataFrame(columns=req.headers)
+        records, warnings = _map_df_for_table(table_name, df)
+
+        if req.is_first:
+            db.clear_table(table_name)
+
+        inserted = db.insert_chunk(table_name, records)
+
+        if req.is_last:
+            _invalidate_all()
+
+        return {
+            "ok": True,
+            "table": table_name,
+            "inserted": inserted,
+            "warnings": warnings,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/upload/{table_name}")
 async def api_upload_table(table_name: str, file: UploadFile = File(...)):
     if table_name not in ("raw_data", "bill_data", "stock_transfer", "stock_data"):
@@ -783,24 +842,7 @@ async def api_upload_table(table_name: str, file: UploadFile = File(...)):
                 return self._data
 
         df = db.read_uploaded_file(_MemFile(file.filename or "upload.xlsx", content))
-        warnings: List[str] = []
-
-        if table_name == "raw_data":
-            records, _matched, missing_req = db.map_raw_df(df)
-            if missing_req:
-                warnings.append(f"Missing required WMS columns: {', '.join(missing_req)}")
-            if not records:
-                raise ValueError("No valid WMS rows detected after mapping headers.")
-        elif table_name in ("bill_data", "stock_transfer"):
-            records, detected = db.map_bill_df(df)
-            if not detected["doc_no"] or not detected["part_no"]:
-                raise ValueError(f"Could not detect Doc No / Part No columns. Found: {detected}")
-            if not detected["bill_qty"]:
-                warnings.append("Qty column not found; defaulting qty to 1 per line.")
-        else:
-            records, detected = db.map_stock_df(df)
-            if not detected["bin_location"] or (not detected["part_num"] and not detected["root_part_num"]):
-                raise ValueError(f"Could not detect Part Num & Bin Location columns. Found: {detected}")
+        records, warnings = _map_df_for_table(table_name, df)
 
         inserted = db.replace_table(table_name, records, chunk_size=2000)
         _invalidate_all()

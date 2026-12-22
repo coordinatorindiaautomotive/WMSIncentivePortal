@@ -325,13 +325,46 @@ def get_all_counts() -> Dict[str, int]:
     return counts
 
 
-def clear_table(table_name: str) -> None:
-    """Delete all rows in a table."""
+def clear_table(table_name: str, batch_span: int = 20000) -> None:
+    """
+    Delete all rows in a table safely.
+    Falls back to batched ID-range deletes if a single delete hits Supabase's statement_timeout
+    on very large tables (100k+ rows).
+    """
     client = get_client()
     if table_name == "config":
         client.table(table_name).delete().neq("parameter", "__impossible__").execute()
-    else:
+        return
+
+    try:
         client.table(table_name).delete().gte("id", 0).execute()
+        return
+    except Exception:
+        pass
+
+    # Batched ID-range fallback for huge tables
+    min_resp = client.table(table_name).select("id").order("id", desc=False).limit(1).execute()
+    max_resp = client.table(table_name).select("id").order("id", desc=True).limit(1).execute()
+    if not min_resp.data or not max_resp.data:
+        return
+
+    lo = int(min_resp.data[0]["id"])
+    hi = int(max_resp.data[0]["id"])
+    cur = lo
+    while cur <= hi:
+        nxt = cur + batch_span
+        client.table(table_name).delete().gte("id", cur).lt("id", nxt).execute()
+        cur = nxt
+
+
+def insert_chunk(table_name: str, records: List[Dict[str, Any]]) -> int:
+    """Sanitize and insert a single chunk of records into a Supabase table."""
+    if not records:
+        return 0
+    client = get_client()
+    sanitized = _sanitize_records(records)
+    client.table(table_name).insert(sanitized).execute()
+    return len(sanitized)
 
 
 def replace_table(

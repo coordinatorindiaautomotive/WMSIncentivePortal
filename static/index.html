@@ -7,6 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <style>
 :root{
@@ -979,20 +980,81 @@ $('btnSave').onclick=function(){
     .then(function(){toast('Policy saved & recalculated!');return load()}).catch(fail);
 };
 
-/* ---- Uploader ---- */
+/* ---- Uploader (Client-side SheetJS parse + 2,000-row chunked streaming — zero Render timeout!) ---- */
+var upBusy=false;
+function sendChunkWithRetry(tbl,payload,retries){
+  return reqJson('/api/upload-chunk/'+tbl,{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(payload)
+  }).catch(function(err){
+    if(retries>0){
+      return new Promise(function(res){setTimeout(res,800)}).then(function(){
+        return sendChunkWithRetry(tbl,payload,retries-1);
+      });
+    }
+    throw err;
+  });
+}
 function bindUpload(id,tbl,label){
   $(id).onchange=function(){
-    var f=this.files[0];if(!f)return;
-    var fdObj=new FormData();fdObj.append('file',f);
-    $('up-bar').style.width='35%';$('up-status').textContent='Uploading '+label+' ('+f.name+') in 2,000-row chunks…';
-    reqJson('/api/upload/'+tbl,{method:'POST',body:fdObj})
-      .then(function(r){
-        $('up-bar').style.width='100%';
-        $('up-status').textContent='✅ '+label+' replaced with '+inr(r.inserted)+' rows!'+(r.warnings&&r.warnings.length?' ('+r.warnings.join('; ')+')':'');
-        toast(label+' uploaded ('+inr(r.inserted)+' rows)');
-        return load(true);
-      }).catch(function(e){$('up-bar').style.width='0%';$('up-status').textContent='Error: '+e.message;fail(e)});
-    this.value='';
+    var f=this.files[0];this.value='';
+    if(!f)return;
+    if(upBusy){toast('Another upload is already in progress','warning');return}
+    if(typeof XLSX==='undefined'){fail(new Error('Excel parser failed to load. Check internet connection and refresh.'));return}
+
+    upBusy=true;
+    var bar=$('up-bar'),st=$('up-status');
+    bar.style.width='2%';st.textContent='Reading '+f.name+' locally in browser…';
+
+    var rd=new FileReader();
+    rd.onload=function(){
+      try{
+        var isCsv=/\.csv$/i.test(f.name);
+        var wb=XLSX.read(isCsv?rd.result:new Uint8Array(rd.result),isCsv?{type:'string',raw:true}:{type:'array'});
+        var ws=wb.Sheets[wb.SheetNames[0]];
+        var mat=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:''});
+        if(!mat||mat.length<2)throw new Error('File has no data rows');
+
+        var headers=(mat[0]||[]).map(function(h){return String(h==null?'':h).trim()});
+        var rows=mat.slice(1).filter(function(r){return r&&r.some(function(v){return String(v==null?'':v).trim()!==''})});
+        if(!rows.length)throw new Error('File has no non-empty data rows');
+
+        var SIZE=2000,total=rows.length,totalChunks=Math.ceil(total/SIZE),totalInserted=0,allWarn=[];
+        st.textContent=label+': parsed '+inr(total)+' rows. Uploading in '+totalChunks+' batches…';
+
+        var idx=0;
+        (function next(){
+          var start=idx*SIZE,end=Math.min(start+SIZE,total);
+          var slice=rows.slice(start,end);
+          var isFirst=(idx===0),isLast=(end>=total);
+          sendChunkWithRetry(tbl,{headers:headers,rows:slice,is_first:isFirst,is_last:isLast},2)
+            .then(function(res){
+              totalInserted+=(res.inserted||0);
+              if(res.warnings&&res.warnings.length&&isFirst)allWarn=res.warnings;
+              idx++;
+              var pctDone=Math.round((end/total)*100);
+              bar.style.width=pctDone+'%';
+              st.textContent=label+': uploaded '+inr(totalInserted)+' / '+inr(total)+' rows ('+pctDone+'%) — batch '+idx+'/'+totalChunks;
+              if(!isLast)return next();
+              upBusy=false;
+              st.textContent='✅ '+label+' complete! Inserted '+inr(totalInserted)+' rows.'+(allWarn.length?' ('+allWarn.join('; ')+')':'');
+              toast(label+' uploaded ('+inr(totalInserted)+' rows)');
+              return load(true);
+            })
+            .catch(function(e){
+              upBusy=false;
+              bar.style.width='0%';
+              st.textContent='❌ Upload failed at batch '+(idx+1)+'/'+totalChunks+': '+e.message;
+              fail(e);
+            });
+        })();
+      }catch(e){
+        upBusy=false;bar.style.width='0%';st.textContent='Error: '+e.message;fail(e);
+      }
+    };
+    rd.onerror=function(){upBusy=false;fail(new Error('Could not read file'))};
+    if(/\.csv$/i.test(f.name))rd.readAsText(f);else rd.readAsArrayBuffer(f);
   };
 }
 bindUpload('up-wms','raw_data','WMS');
