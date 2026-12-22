@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -328,6 +329,7 @@ app = FastAPI(
     version="2.0.0",
     lifespan=lifespan,
 )
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 
 def _apply_api_filters(
@@ -474,6 +476,13 @@ def serve_index():
     if not idx.exists():
         raise HTTPException(status_code=404, detail="static/index.html not found")
     return FileResponse(str(idx))
+
+
+@app.get("/healthz")
+def healthz():
+    with _CACHE_LOCK:
+        warmed = _CACHE["facts"] is not None
+    return {"ok": True, "warmed": warmed}
 
 
 @app.get("/api/health")
