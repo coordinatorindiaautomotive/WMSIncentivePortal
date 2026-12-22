@@ -342,6 +342,8 @@ body.busy .ct{opacity:.65;pointer-events:none}
           <div class="card c4"><div class="su blue"><span>Payout Allocation</span><span class="ss">By role</span></div><div class="cb"><canvas id="c5"></canvas></div></div>
           <div class="card c6"><div class="su teal"><span>Daily Incentive Accrual</span><span class="ss">Stacked ₹ per day</span></div><div class="cb"><canvas id="c2"></canvas></div></div>
           <div class="card c6"><div class="su pur"><span>Top 8 Earners</span><span class="ss">Highest combined payouts (click to inspect)</span></div><div class="cb"><canvas id="c4"></canvas></div></div>
+          <div class="card c6"><div class="su navy"><span>Floor-Wise Billing Performance</span><span class="ss">Highest billed floor ranked first</span></div><div class="cb"><canvas id="cFloor"></canvas></div></div>
+          <div class="card c6" id="floorRankCard"></div>
         </div>
         <div class="card" id="near"></div>
       </section>
@@ -358,6 +360,7 @@ body.busy .ct{opacity:.65;pointer-events:none}
       <!-- 7. FLOOR-WISE PAYOUT -->
       <section data-t="Floor Wise" hidden>
         <div class="dqbar" id="floorDq"></div>
+        <div class="kg" style="grid-template-columns:repeat(4,minmax(0,1fr))" id="floorPerfCards"></div>
         <div class="card" id="t-floor-days" style="margin-bottom:15px"></div>
         <div class="card" id="t-floor-summary" style="margin-bottom:15px"></div>
         <div class="card" id="t-floor-payout"></div>
@@ -710,6 +713,28 @@ function renderCharts(){
   S.forEach(function(r){if(r.incentive>0){var k=r.name+'||'+r.role;empAgg[k]=(empAgg[k]||0)+r.incentive}});
   var te=Object.keys(empAgg).map(function(k){var p=k.split('||');return{name:p[0],role:p[1],val:empAgg[k]}}).sort(function(a,b){return b.val-a.val}).slice(0,8);
   charts.push(new Chart($('c4'),{type:'bar',data:{labels:te.map(function(p){return p.name+' ('+p.role[0]+')'}),datasets:[{data:te.map(function(p){return p.val}),backgroundColor:te.map(function(p){return col[p.role]}),borderRadius:5,barThickness:16}]},options:{indexAxis:'y',responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},onClick:function(e,els){if(els.length){var p=te[els[0].index];openEmpModal(p.name,p.role)}}}}));
+
+  /* Floor-Wise Billing Performance (ranked highest -> lowest) */
+  var fpRows=(D.floorPoolSummary||[]).slice().sort(function(a,b){return (b.billed_qty||0)-(a.billed_qty||0)});
+  var totFB=total(fpRows,'billed_qty');
+  var fCols=['#002b5c','#1e40af','#0f766e','#7c3aed','#d97706','#ed1c24'];
+  if($('cFloor')){
+    charts.push(new Chart($('cFloor'),{type:'bar',data:{labels:fpRows.map(function(f,i){return '#'+(i+1)+' '+f.floor+' ('+(totFB?((f.billed_qty/totFB)*100).toFixed(1):'0')+'%)'}),datasets:[{label:'Billed Qty',data:fpRows.map(function(f){return Math.round(f.billed_qty||0)}),backgroundColor:fpRows.map(function(f,i){return fCols[i%fCols.length]}),borderRadius:6,barThickness:26}]},options:{indexAxis:'y',responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}}}}));
+  }
+  if($('floorRankCard')){
+    var topFloor=fpRows.length?fpRows[0].floor:'—';
+    $('floorRankCard').innerHTML=
+      '<div class="su blue"><span>Floor Billing Ranking</span><span class="ss">Top: '+esc(topFloor)+'</span></div>'+
+      '<div class="tw" style="max-height:255px"><table><thead><tr><th class="l">Rank</th><th class="l">Floor</th><th>Billed Qty</th><th>Share %</th><th>Pool (₹)</th><th>Binners</th><th>Per Binner</th></tr></thead><tbody>'+
+      (fpRows.map(function(f,i){
+        var sh=totFB?((f.billed_qty/totFB)*100).toFixed(1)+'%':'0%';
+        var badge=i===0?'<span class="pill ok">#1 Top</span>':'<b>#'+(i+1)+'</b>';
+        return '<tr><td class="l">'+badge+'</td><td class="l"><b>'+esc(f.floor)+'</b></td><td><b>'+inr(f.billed_qty)+'</b></td><td>'+sh+'</td><td>₹'+inr(f.pool_inr)+'</td><td>'+inr(f.binners_count)+'</td><td><b style="color:var(--pur)">₹'+inr(f.per_binner_total||0)+'</b></td></tr>';
+      }).join('')||'<tr><td colspan="7" class="empty">No floor billing data yet</td></tr>')+
+      '</tbody>'+
+      (fpRows.length?'<tfoot><tr><td class="l" colspan="2">TOTAL</td><td>'+inr(totFB)+'</td><td>100%</td><td>₹'+inr(total(fpRows,'pool_inr'))+'</td><td>'+inr(total(fpRows,'binners_count'))+'</td><td></td></tr></tfoot>':'')+
+      '</table></div>';
+  }
 }
 
 function showVal(c,v){
@@ -801,8 +826,18 @@ function renderFloorViews(){
   var dfStatus=flt(D.dayFloorStatus||[],'Floor Wise');
   buildTable('t-floor-days','(a) Day-Wise & Floor-Wise Pool Status',[C('date','Date','date'),C('floor','Floor'),C('wms_pick','WMS Pick','int'),C('wms_billed','WMS Billed','int'),C('wms_ff_ratio','WMS FF%','pct'),C('floor_pick','Floor Pick','int'),C('floor_billed','Floor Billed','int',1),C('rate','Rate','rate'),C('binners_count','Binners','int'),C('floor_pool','Pool (₹)','money',1),C('per_binner_inr','Per Binner','money'),C('status','Status','status')],dfStatus,{sort:'date',dir:1,hdr:'navy',sheet:'floor_days',sumAmt:'floor_pool'});
 
-  var fpSum=flt(D.floorPoolSummary||[],'Floor Wise');
-  buildTable('t-floor-summary','(b) Floor-Wise Pool Summary',[C('floor','Floor'),C('rate','Rate','rate'),C('min_qty','Min Qty','int'),C('share_pct','Share %','share'),C('binners_count','Binners','int'),C('binners','Assigned Names'),C('working_days','Days','int'),C('elig_days','Elig Days','int'),C('pick_qty','Pick Qty','int',1),C('billed_qty','Billed Qty','int',1),C('pool_inr','Total Pool (₹)','money',1)],fpSum,{sort:'pool_inr',hdr:'blue',sheet:'floor_pool',sumAmt:'pool_inr'});
+  var fpSum=flt(D.floorPoolSummary||[],'Floor Wise').slice().sort(function(a,b){return (b.billed_qty||0)-(a.billed_qty||0)});
+  var totAllFB=total(fpSum,'billed_qty');
+  var fCls=['h','am','gn','pu','rd'];
+  $('floorPerfCards').innerHTML=fpSum.map(function(f,i){
+    var sh=totAllFB?((f.billed_qty/totAllFB)*100):0;
+    return '<div class="card kpi '+fCls[i%fCls.length]+'">'+
+      '<div class="kl">'+(i===0?'🏆 #1 TOP FLOOR — ':'#'+(i+1)+' ')+esc(f.floor)+'</div>'+
+      '<div class="kv">'+inr(f.billed_qty)+' <span style="font-size:13px;font-weight:600;opacity:.85">qty</span></div>'+
+      '<div class="kf">'+sh.toFixed(1)+'% of billing • Pool ₹'+inr(f.pool_inr)+' • ₹'+inr(f.per_binner_total||0)+'/binner ('+f.binners_count+')</div>'+
+      '<div class="kbr"><i style="width:'+Math.min(100,sh)+'%"></i></div></div>';
+  }).join('');
+  buildTable('t-floor-summary','(b) Floor-Wise Pool Summary (Ranked by Billed Qty)',[C('floor','Floor'),C('billing_share_pct','Bill Share %','share'),C('rate','Rate','rate'),C('min_qty','Min Qty','int'),C('share_pct','Target %','share'),C('binners_count','Binners','int'),C('binners','Assigned Names'),C('working_days','Days','int'),C('elig_days','Elig Days','int'),C('pick_qty','Pick Qty','int',1),C('billed_qty','Billed Qty','int',1),C('pool_inr','Total Pool (₹)','money',1),C('per_binner_total','Per Binner (₹)','money')],fpSum,{sort:'billed_qty',hdr:'blue',sheet:'floor_pool',sumAmt:'pool_inr'});
 
   var bsSum=flt(D.binnerSplitSummary||[],'Floor Wise');
   buildTable('t-floor-payout','(c) Binner Floor-Wise Equal Split',[C('floor','Floor'),C('binner_name','Binner'),C('month','Month','month'),C('days','Days','int'),C('elig_days','Elig Days','int'),C('floor_billed','Floor Billed','int',1),C('total_share_inr','Equal Split (₹)','money',1),C('status','Status','status')],bsSum,{sort:'total_share_inr',hdr:'pur',sheet:'binner_split',sumAmt:'total_share_inr'});

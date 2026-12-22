@@ -1048,8 +1048,8 @@ def compute_floor_lookup(
 
             f_binners = binners_by_floor.get(fl, [])
             num_binners = len(f_binners)
-            per_binner_base = (floor_pool // num_binners) if num_binners > 0 else 0
-            distributed = floor_pool if num_binners > 0 else 0
+            equal_share = js_round(floor_pool / num_binners) if num_binners > 0 else 0
+            distributed = equal_share * num_binners if num_binners > 0 else 0
 
             day_floor_status.append(
                 {
@@ -1067,7 +1067,7 @@ def compute_floor_lookup(
                     "floor_ok": floor_ok,
                     "floor_pool": floor_pool,
                     "binners_count": num_binners,
-                    "per_binner_inr": per_binner_base,
+                    "per_binner_inr": equal_share,
                     "status": status_msg,
                 }
             )
@@ -1082,12 +1082,10 @@ def compute_floor_lookup(
             fa["distributed_inr"] += distributed
 
             if num_binners > 0:
-                base = floor_pool // num_binners
-                rem = floor_pool - base * num_binners
-                for idx, bname in enumerate(f_binners):
-                    share = base + (1 if idx < rem else 0)
-                    qty_share = js_round(floor_billed / num_binners)
-                    pick_share = js_round(floor_pick / num_binners)
+                qty_share = js_round(floor_billed / num_binners)
+                pick_share = js_round(floor_pick / num_binners)
+                for bname in f_binners:
+                    share = equal_share
                     binner_daily_rows.append(
                         {
                             "role": "Binner",
@@ -1121,7 +1119,13 @@ def compute_floor_lookup(
                         }
                     )
 
-    floor_pool_summary = list(floor_agg.values())
+    total_floor_billed_all = sum(fa["billed_qty"] for fa in floor_agg.values())
+    floor_pool_summary = []
+    for fa in sorted(floor_agg.values(), key=lambda x: (-x["billed_qty"], -x["pool_inr"], x["floor"])):
+        n_b = fa["binners_count"]
+        fa["billing_share_pct"] = round((fa["billed_qty"] / total_floor_billed_all) * 100.0, 1) if total_floor_billed_all > 0 else 0.0
+        fa["per_binner_total"] = js_round(fa["distributed_inr"] / n_b) if n_b > 0 else 0
+        floor_pool_summary.append(fa)
 
     # Aggregated Binner Split Summary (per floor, binner, month)
     bs_agg: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
