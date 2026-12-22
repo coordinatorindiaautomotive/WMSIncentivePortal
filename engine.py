@@ -1123,6 +1123,7 @@ def compute_floor_lookup(
     floor_pool_summary = []
     for fa in sorted(floor_agg.values(), key=lambda x: (-x["billed_qty"], -x["pool_inr"], x["floor"])):
         n_b = fa["binners_count"]
+        fa["ff_ratio"] = (fa["billed_qty"] / fa["pick_qty"]) if fa["pick_qty"] > 0 else 0.0
         fa["billing_share_pct"] = round((fa["billed_qty"] / total_floor_billed_all) * 100.0, 1) if total_floor_billed_all > 0 else 0.0
         fa["per_binner_total"] = js_round(fa["distributed_inr"] / n_b) if n_b > 0 else 0
         floor_pool_summary.append(fa)

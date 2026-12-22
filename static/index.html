@@ -723,16 +723,19 @@ function renderCharts(){
   }
   if($('floorRankCard')){
     var topFloor=fpRows.length?fpRows[0].floor:'—';
+    var totFP=total(fpRows,'pick_qty');
+    var totFF=totFP?(totFB/totFP):0;
     $('floorRankCard').innerHTML=
       '<div class="su blue"><span>Floor Billing Ranking</span><span class="ss">Top: '+esc(topFloor)+'</span></div>'+
-      '<div class="tw" style="max-height:255px"><table><thead><tr><th class="l">Rank</th><th class="l">Floor</th><th>Billed Qty</th><th>Share %</th><th>Pool (₹)</th><th>Binners</th><th>Per Binner</th></tr></thead><tbody>'+
+      '<div class="tw" style="max-height:255px"><table><thead><tr><th class="l">Floor</th><th>Pick Qty</th><th>Billed Qty</th><th>Billing %</th><th>Share %</th><th>Pool (₹)</th><th>Per Binner</th></tr></thead><tbody>'+
       (fpRows.map(function(f,i){
         var sh=totFB?((f.billed_qty/totFB)*100).toFixed(1)+'%':'0%';
-        var badge=i===0?'<span class="pill ok">#1 Top</span>':'<b>#'+(i+1)+'</b>';
-        return '<tr><td class="l">'+badge+'</td><td class="l"><b>'+esc(f.floor)+'</b></td><td><b>'+inr(f.billed_qty)+'</b></td><td>'+sh+'</td><td>₹'+inr(f.pool_inr)+'</td><td>'+inr(f.binners_count)+'</td><td><b style="color:var(--pur)">₹'+inr(f.per_binner_total||0)+'</b></td></tr>';
+        var ff=f.pick_qty?((f.billed_qty/f.pick_qty)*100).toFixed(1)+'%':'0%';
+        var badge=i===0?'<span class="pill ok" style="margin-right:5px">#1</span>':'<span style="color:var(--mute);font-weight:700;margin-right:5px">#'+(i+1)+'</span>';
+        return '<tr><td class="l">'+badge+'<b>'+esc(f.floor)+'</b></td><td>'+inr(f.pick_qty)+'</td><td><b>'+inr(f.billed_qty)+'</b></td><td><b>'+ff+'</b></td><td>'+sh+'</td><td>₹'+inr(f.pool_inr)+'</td><td><b style="color:var(--pur)">₹'+inr(f.per_binner_total||0)+'</b></td></tr>';
       }).join('')||'<tr><td colspan="7" class="empty">No floor billing data yet</td></tr>')+
       '</tbody>'+
-      (fpRows.length?'<tfoot><tr><td class="l" colspan="2">TOTAL</td><td>'+inr(totFB)+'</td><td>100%</td><td>₹'+inr(total(fpRows,'pool_inr'))+'</td><td>'+inr(total(fpRows,'binners_count'))+'</td><td></td></tr></tfoot>':'')+
+      (fpRows.length?'<tfoot><tr><td class="l">TOTAL</td><td>'+inr(totFP)+'</td><td>'+inr(totFB)+'</td><td>'+pct(totFF)+'</td><td>100%</td><td>₹'+inr(total(fpRows,'pool_inr'))+'</td><td></td></tr></tfoot>':'')+
       '</table></div>';
   }
 }
@@ -831,13 +834,51 @@ function renderFloorViews(){
   var fCls=['h','am','gn','pu','rd'];
   $('floorPerfCards').innerHTML=fpSum.map(function(f,i){
     var sh=totAllFB?((f.billed_qty/totAllFB)*100):0;
+    var ff=f.pick_qty?((f.billed_qty/f.pick_qty)*100):0;
     return '<div class="card kpi '+fCls[i%fCls.length]+'">'+
       '<div class="kl">'+(i===0?'🏆 #1 TOP FLOOR — ':'#'+(i+1)+' ')+esc(f.floor)+'</div>'+
       '<div class="kv">'+inr(f.billed_qty)+' <span style="font-size:13px;font-weight:600;opacity:.85">qty</span></div>'+
-      '<div class="kf">'+sh.toFixed(1)+'% of billing • Pool ₹'+inr(f.pool_inr)+' • ₹'+inr(f.per_binner_total||0)+'/binner ('+f.binners_count+')</div>'+
+      '<div class="kf">Billing '+ff.toFixed(1)+'% • Share '+sh.toFixed(1)+'% • Pool ₹'+inr(f.pool_inr)+' • ₹'+inr(f.per_binner_total||0)+'/binner ('+f.binners_count+')</div>'+
       '<div class="kbr"><i style="width:'+Math.min(100,sh)+'%"></i></div></div>';
   }).join('');
-  buildTable('t-floor-summary','(b) Floor-Wise Pool Summary (Ranked by Billed Qty)',[C('floor','Floor'),C('billing_share_pct','Bill Share %','share'),C('rate','Rate','rate'),C('min_qty','Min Qty','int'),C('share_pct','Target %','share'),C('binners_count','Binners','int'),C('binners','Assigned Names'),C('working_days','Days','int'),C('elig_days','Elig Days','int'),C('pick_qty','Pick Qty','int',1),C('billed_qty','Billed Qty','int',1),C('pool_inr','Total Pool (₹)','money',1),C('per_binner_total','Per Binner (₹)','money')],fpSum,{sort:'billed_qty',hdr:'blue',sheet:'floor_pool',sumAmt:'pool_inr'});
+
+  /* Compact, zero-horizontal-scroll executive Floor-Wise Pool Summary table */
+  var fpRowsEnr=fpSum.map(function(f){
+    return Object.assign({},f,{
+      ff_ratio:f.pick_qty?(f.billed_qty/f.pick_qty):0,
+      elig_label:(f.elig_days||0)+' / '+(f.working_days||0),
+      bill_share:totAllFB?((f.billed_qty/totAllFB)*100):0
+    });
+  });
+  var totAllFP=total(fpRowsEnr,'pick_qty');
+  buildTable('t-floor-summary','(b) Floor-Wise Pool Summary (Ranked by Billed Qty)',[
+    C('floor','Floor'),
+    C('pick_qty','Pick Qty','int',1),
+    C('billed_qty','Billed Qty','int',1),
+    C('ff_ratio','Billing %','pct'),
+    C('bill_share','Share %','share'),
+    C('rate','Rate','rate'),
+    C('elig_label','Elig / Days'),
+    C('binners_count','Binners','int',1),
+    C('pool_inr','Total Pool (₹)','money',1),
+    C('per_binner_total','Per Binner (₹)','money')
+  ],fpRowsEnr,{sort:'billed_qty',hdr:'blue',sheet:'floor_pool',sumAmt:'pool_inr'});
+  /* Set accurate Billing % & 100% Share in TOTAL row + hover tooltip for assigned binner names */
+  var fpTbl=$('t-floor-summary');
+  if(fpTbl&&fpRowsEnr.length){
+    var tf=fpTbl.querySelector('tfoot tr');
+    if(tf){
+      var tds=tf.querySelectorAll('td');
+      if(tds[3])tds[3].textContent=pct(totAllFP?totAllFB/totAllFP:0);
+      if(tds[4])tds[4].textContent='100.0%';
+    }
+    var nameByFloor={};fpRowsEnr.forEach(function(f){nameByFloor[f.floor]=f.binners||''});
+    [].forEach.call(fpTbl.querySelectorAll('tbody tr'),function(tr){
+      var fc=tr.querySelector('td');if(!fc)return;
+      var fn=fc.textContent.trim();
+      if(nameByFloor[fn])fc.title='Binners: '+nameByFloor[fn];
+    });
+  }
 
   var bsSum=flt(D.binnerSplitSummary||[],'Floor Wise');
   buildTable('t-floor-payout','(c) Binner Floor-Wise Equal Split',[C('floor','Floor'),C('binner_name','Binner'),C('month','Month','month'),C('days','Days','int'),C('elig_days','Elig Days','int'),C('floor_billed','Floor Billed','int',1),C('total_share_inr','Equal Split (₹)','money',1),C('status','Status','status')],bsSum,{sort:'total_share_inr',hdr:'pur',sheet:'binner_split',sumAmt:'total_share_inr'});
