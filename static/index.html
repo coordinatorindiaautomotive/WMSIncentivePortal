@@ -1,0 +1,1042 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>India Automotives — Warehouse Incentive Tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<style>
+:root{
+  --navy:#002b5c;--navy-d:#001a38;--blue:#1e40af;--blueH:#1e3a8a;--blueS:#eff6ff;--blueB:#bfdbfe;
+  --teal:#0f766e;--tealS:#f0fdfa;--pur:#7c3aed;--purS:#f5f3ff;--red:#ed1c24;--redS:#fdecec;
+  --grn:#059669;--grnS:#ecfdf5;--amb:#d97706;--ambS:#fffbeb;
+  --bg:#f1f5f9;--sf:#fff;--sf2:#f8fafc;--ink:#0f172a;--ink2:#334155;--mute:#64748b;
+  --line:#e2e8f0;--line2:#f1f5f9;
+  --sh:0 1px 3px rgba(15,23,42,.05),0 6px 20px -10px rgba(0,43,92,.14);
+  --shL:0 24px 48px -12px rgba(0,26,56,.28);
+  --r:14px;--sw:264px;--sw-c:74px;--fn:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:var(--fn);font-size:13px;line-height:1.5;background:radial-gradient(1100px 480px at 92% -10%,#dcebfa 0%,transparent 60%),var(--bg);color:var(--ink);display:flex;overflow:hidden;-webkit-font-smoothing:antialiased}
+
+/* Sidebar */
+.sb{width:var(--sw);min-width:var(--sw);background:linear-gradient(180deg,var(--navy) 0%,var(--navy-d) 100%);color:#b8cde3;display:flex;flex-direction:column;border-right:1px solid rgba(255,255,255,.1);height:100vh;z-index:80;transition:width .24s,min-width .24s,transform .24s;position:relative}
+.sbB{padding:18px 18px 15px;border-bottom:1px solid rgba(255,255,255,.1);position:relative;display:flex;align-items:center;gap:12px;min-height:68px}
+.sbB:after{content:'';position:absolute;left:0;right:0;bottom:0;height:2px;background:linear-gradient(90deg,var(--red) 0%,var(--red) 38%,transparent 100%)}
+.sbLogo{width:34px;height:34px;min-width:34px;border-radius:9px;background:linear-gradient(135deg,var(--red),#b91c1c);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px;box-shadow:0 3px 10px rgba(237,28,36,.4)}
+.sbTxt{overflow:hidden;white-space:nowrap}
+.sbN{font-size:13.5px;font-weight:800;color:#fff;line-height:1.25}
+.sbS{font-size:10px;color:#94b8de;font-weight:700;text-transform:uppercase;letter-spacing:.08em;margin-top:2px}
+.sbNav{flex:1;padding:10px 10px;overflow-y:auto;overflow-x:hidden}
+.sbl{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#7ea4cb;padding:14px 12px 6px;white-space:nowrap}
+.sbi{width:100%;border:0;background:transparent;color:#c8d9eb;display:flex;align-items:center;gap:11px;padding:9.5px 12px;border-radius:10px;font:inherit;font-weight:500;font-size:12.5px;cursor:pointer;text-align:left;margin-bottom:2px;position:relative;transition:all .16s;white-space:nowrap}
+.sbi svg{flex-shrink:0;width:17px;height:17px}
+.sbi:hover{background:rgba(255,255,255,.09);color:#fff}
+.sbi.on{background:linear-gradient(90deg,rgba(255,255,255,.16),rgba(255,255,255,.06));color:#fff;font-weight:600}
+.sbi.on:before{content:'';position:absolute;left:0;top:7px;bottom:7px;width:3.5px;background:var(--red);border-radius:0 4px 4px 0}
+.sbb{margin-left:auto;font-size:10.5px;font-weight:700;background:rgba(255,255,255,.14);color:#e2edf8;padding:1.5px 8px;border-radius:99px;font-variant-numeric:tabular-nums}
+.sbb.warn{background:#d97706;color:#fff}
+.sbi.on .sbb{background:var(--red);color:#fff}
+.sbF{padding:13px 16px;border-top:1px solid rgba(255,255,255,.1);font-size:11px;color:#94b8de;background:rgba(0,0,0,.18);white-space:nowrap}
+.sbst{display:flex;align-items:center;gap:8px;color:#f1f5f9;font-weight:600;margin-bottom:3px;font-size:11.5px}
+.dot{width:8px;height:8px;min-width:8px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 3px rgba(34,197,94,.24)}
+
+@media(min-width:901px){
+  .sb.c{width:var(--sw-c);min-width:var(--sw-c)}
+  .sb.c .sbTxt,.sb.c .sbl,.sb.c .sbb,.sb.c .sbF-txt,.sb.c .sbi-lbl{display:none}
+  .sb.c .sbB,.sb.c .sbi,.sb.c .sbF{justify-content:center;padding-left:0;padding-right:0}
+  .sb.c .sbi:hover:after{content:attr(data-tip);position:fixed;left:calc(var(--sw-c) + 10px);background:var(--navy-d);color:#fff;padding:6px 11px;border-radius:7px;font-size:12px;font-weight:600;box-shadow:0 8px 20px rgba(0,0,0,.25);z-index:200;pointer-events:none}
+}
+
+/* Workspace */
+.ws{flex:1;display:flex;flex-direction:column;height:100vh;overflow:hidden;min-width:0}
+.rib{height:3.5px;background:linear-gradient(90deg,var(--red) 0%,var(--red) 28%,var(--blue) 28%,var(--blue) 100%);flex-shrink:0}
+.tb{height:64px;min-height:64px;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);border-bottom:1px solid var(--line);padding:0 22px;display:flex;align-items:center;justify-content:space-between;gap:14px}
+.tbl{display:flex;align-items:center;gap:12px;min-width:0}
+.pt{font-size:18px;font-weight:800;color:var(--navy);letter-spacing:-.3px;white-space:nowrap}
+.ps{color:var(--line)}
+.pm{font-size:12px;color:var(--mute);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.spd{font-size:10.5px;font-weight:700;background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;border-radius:99px;padding:2px 9px;white-space:nowrap}
+.tbr{display:flex;align-items:center;gap:8px;flex-shrink:0}
+
+/* Buttons */
+.btn{font:inherit;font-weight:600;font-size:12px;border:1px solid var(--line);background:var(--sf);color:var(--ink2);padding:8px 13px;border-radius:10px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;transition:all .15s;white-space:nowrap}
+.btn:hover{background:var(--blueS);border-color:var(--blueB);color:var(--blue);transform:translateY(-1px)}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.btn.p{background:linear-gradient(135deg,var(--blue),var(--navy));border-color:var(--navy);color:#fff}
+.btn.p:hover{filter:brightness(1.08);color:#fff}
+.btn.x{background:linear-gradient(135deg,var(--grn),#047857);border-color:#047857;color:#fff}
+.btn.x:hover{filter:brightness(1.06);color:#fff}
+.btn.d{color:var(--red);border-color:#fecaca;background:#fff}
+.btn.d:hover{background:var(--redS);border-color:var(--red);color:var(--red)}
+.btn.sm{padding:5px 10px;font-size:11.5px;border-radius:8px}
+.btn.w{background:#fff;color:var(--navy);border-color:rgba(255,255,255,.85)}
+.btn.w:hover{background:#eff6ff;color:var(--blue)}
+.btn.g{border-color:transparent;background:transparent;padding:7px 9px}
+#menu{display:inline-flex;padding:8px 10px;background:var(--sf2);color:var(--navy)}
+
+/* Content & Cards */
+.ct{flex:1;overflow-y:auto;padding:18px 22px 44px}
+.ci{max-width:1480px;margin:0 auto}
+.card{background:var(--sf);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);overflow:hidden}
+
+/* Unified Executive Card Header */
+.su{padding:12px 16px;color:#fff;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:2px solid var(--red);font-weight:700;font-size:13.5px;background:var(--navy)}
+.su.Picker,.su.navy{background:var(--navy)}
+.su.blue{background:var(--blue)}
+.su.Checker,.su.teal{background:var(--teal)}
+.su.Helper,.su.pur{background:var(--pur)}
+.su.Binner,.su.red{background:linear-gradient(90deg,#b91c1c,#ed1c24);border-bottom-color:var(--navy)}
+.su .ss{color:rgba(255,255,255,.82);font-size:11px;font-weight:500;margin-top:1px}
+.su .sw input{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.3);color:#fff;font-size:12px;padding:6px 11px;border-radius:8px;width:190px}
+.su .sw input::placeholder{color:rgba(255,255,255,.76)}
+.su .sw input:focus{background:rgba(255,255,255,.24);outline:none;border-color:#fff}
+
+/* Smart Alerts Strip */
+.alerts{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px}
+.al{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:11px;border:1px solid var(--line);background:#fff;font-size:12px;font-weight:600;color:var(--ink2);box-shadow:0 1px 2px rgba(15,23,42,.04);flex:1;min-width:250px}
+.al.warn{background:var(--ambS);border-color:#fde68a;color:#92400e}
+.al.bad{background:var(--redS);border-color:#fecaca;color:#991b1b}
+.al.ok{background:var(--grnS);border-color:#a7f3d0;color:#065f46}
+.al .al-act{margin-left:auto;border:0;background:rgba(0,0,0,.08);color:inherit;font:inherit;font-weight:700;font-size:11px;padding:4px 10px;border-radius:99px;cursor:pointer;white-space:nowrap}
+.al .al-act:hover{background:rgba(0,0,0,.15)}
+
+/* Filter Bar + Quick Presets + Active Chips */
+.fwrap{padding:12px 16px;margin-bottom:14px}
+.presets{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px}
+.presets .pl{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin-right:4px}
+.pchip{border:1px solid var(--line);background:var(--sf2);color:var(--ink2);font:inherit;font-size:11px;font-weight:600;padding:4px 11px;border-radius:99px;cursor:pointer;transition:all .14s}
+.pchip:hover,.pchip.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.fbar{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+.fbar[hidden],.fbar [hidden]{display:none}
+.fbar label{display:flex;flex-direction:column;gap:4px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
+.fbar input,.fbar select{font:inherit;font-size:12.5px;font-weight:600;color:var(--ink);padding:7px 11px;border:1px solid var(--line);border-radius:9px;background:var(--sf2);min-width:136px;height:36px}
+.fbar input:focus,.fbar select:focus{outline:none;border-color:var(--blue);background:#fff;box-shadow:0 0 0 3px rgba(30,64,175,.12)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.chips:empty{display:none}
+.achip{display:inline-flex;align-items:center;gap:6px;background:var(--blueS);color:var(--blue);border:1px solid var(--blueB);border-radius:99px;padding:2px 9px;font-size:11px;font-weight:700}
+.achip button{border:0;background:transparent;color:var(--blue);cursor:pointer;font-weight:800;font-size:12px;line-height:1}
+
+/* KPIs & Gauge */
+.kg{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:13px;margin-bottom:13px}
+.kpi{padding:16px 18px;display:flex;flex-direction:column;position:relative;transition:transform .15s,box-shadow .15s}
+.kpi:hover{transform:translateY(-2px);box-shadow:0 8px 22px -10px rgba(0,43,92,.22)}
+.kpi:before{content:'';position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--blue)}
+.kpi.gn:before{background:var(--teal)}.kpi.am:before{background:var(--blue)}.kpi.rd:before,.kpi.h:before{background:var(--red)}.kpi.pu:before{background:var(--pur)}
+.kl{font-size:10.5px;font-weight:700;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}
+.kv{font-size:25px;font-weight:800;color:var(--navy);margin:6px 0 4px;font-variant-numeric:tabular-nums;line-height:1.1}
+.kf{font-size:11.5px;color:var(--mute);font-weight:500}
+.kbr{height:4px;background:var(--line2);border-radius:99px;overflow:hidden;margin-top:9px}
+.kbr i{display:block;height:100%;border-radius:99px;background:var(--blue)}
+.kpi.gn .kbr i{background:var(--teal)}.kpi.am .kbr i{background:var(--blue)}.kpi.rd .kbr i{background:var(--red)}.kpi.pu .kbr i{background:var(--pur)}
+.kpi.h{background:linear-gradient(135deg,var(--navy) 0%,var(--blue) 100%);border-color:#003a6e;color:#fff}
+.kpi.h .kl{color:#cbd5e1}.kpi.h .kv{color:#fff}.kpi.h .kf{color:#e2e8f0}
+
+.minis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin-bottom:14px}
+.mini{padding:13px 16px;display:flex;flex-direction:column;gap:6px}
+.mini-top{display:flex;justify-content:space-between;align-items:center}
+.mini span{color:var(--mute);font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+.mini b{font-size:18px;font-weight:800;color:var(--navy);font-variant-numeric:tabular-nums}
+.gauge{height:6px;background:var(--line2);border-radius:99px;overflow:hidden;position:relative}
+.gauge i{display:block;height:100%;border-radius:99px;transition:width .4s}
+
+/* Charts */
+.cg{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:14px;margin-bottom:14px}
+.c8{grid-column:span 8}.c6{grid-column:span 6}.c4{grid-column:span 4}
+.cb{position:relative;height:255px;padding:14px}
+
+/* Tables (uniform light-blue #eff6ff header + dark navy #002b5c text everywhere!) */
+.tw{overflow:auto;max-height:520px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:9.5px 13px;border-bottom:1px solid var(--line2);text-align:right;white-space:nowrap;font-size:12.5px}
+th:first-child,td:first-child,.l{text-align:left}
+th{position:sticky;top:0;background:var(--blueS);font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--navy);cursor:pointer;z-index:2;border-bottom:2px solid var(--blueB);user-select:none}
+tbody tr:nth-child(even) td{background:#fafcff}
+tbody tr:hover td{background:var(--blueS)}
+tbody tr.clickable{cursor:pointer}
+tfoot td{font-weight:800;position:sticky;bottom:0;background:var(--blueS);border-top:2px solid var(--navy);color:var(--navy)}
+.pill{display:inline-flex;align-items:center;padding:2.5px 9px;border-radius:99px;font-size:11px;font-weight:700}
+.pill.ok{background:var(--grnS);color:var(--grn)}.pill.no{background:var(--redS);color:var(--red)}.pill.ga{background:var(--ambS);color:var(--amb)}.pill.nt{background:#f1f5f9;color:#475569}
+.pg{display:flex;gap:10px;align-items:center;justify-content:flex-end;padding:9px 14px;color:var(--mute);font-size:12px;background:#fff;border-top:1px solid var(--line2)}
+.pg:empty{display:none}
+.empty{text-align:center!important;color:var(--mute);padding:26px!important;font-style:italic}
+
+/* Summary 2-col grid */
+.sg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
+.sg .tw{max-height:380px}
+.sg table td.l{max-width:220px;overflow:hidden;text-overflow:ellipsis}
+
+/* Diagnostics Strip */
+.dqbar{background:#fff;border:1px solid var(--line);border-left:4px solid var(--navy);border-radius:10px;padding:10px 14px;margin-bottom:14px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;font-size:12px;color:var(--ink2)}
+.dqbar b{color:var(--navy)}
+
+/* Admin Step Grid */
+.adm-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:15px}
+.adm-c5{grid-column:span 5}.adm-c7{grid-column:span 7}.adm-c12{grid-column:span 12}
+.adm-body{padding:14px}
+.fr{display:flex;gap:8px;align-items:center;margin-bottom:8px;padding:8px 10px;background:var(--sf2);border-radius:10px;border:1px solid var(--line)}
+.fr input{padding:6px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:12.5px;background:#fff;color:var(--ink)}
+
+/* Drawer & Modal */
+.ov{position:fixed;inset:0;background:rgba(0,20,46,.5);backdrop-filter:blur(2px);z-index:75;opacity:0;pointer-events:none;transition:opacity .2s}
+.ov.o{opacity:1;pointer-events:auto}
+.dw{position:fixed;right:0;top:0;bottom:0;width:min(460px,100%);background:var(--sf);display:flex;flex-direction:column;transform:translateX(105%);transition:transform .25s;z-index:95;box-shadow:var(--shL)}
+.dw.o{transform:none}
+.db{flex:1;overflow-y:auto;padding:16px 20px}
+.df{padding:12px 20px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end;background:var(--sf2)}
+.dw label{display:block;margin-top:11px;font-size:10.5px;font-weight:700;color:var(--mute);text-transform:uppercase}
+.dw input,.dw select{width:100%;margin-top:4px;font:inherit;padding:8px 11px;border:1px solid var(--line);border-radius:9px;background:var(--sf2);font-size:13px}
+.dw .chk{display:flex;gap:10px;align-items:center;margin-top:11px;padding:9px 11px;background:var(--sf2);border-radius:9px}
+.dw .chk input{width:auto;margin:0}
+.whatif{background:var(--blueS);border:1px solid var(--blueB);border-radius:10px;padding:10px 13px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;font-size:12px}
+.whatif b{font-size:15px;color:var(--navy)}
+
+/* Employee 360 Scorecard Modal */
+.modal{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:100;padding:16px;opacity:0;pointer-events:none;transition:opacity .2s}
+.modal.o{opacity:1;pointer-events:auto}
+.mbox{width:min(780px,100%);max-height:88vh;background:#fff;border-radius:16px;box-shadow:var(--shL);display:flex;flex-direction:column;overflow:hidden}
+.mbody{padding:18px;overflow-y:auto}
+.mkpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+.mk{background:var(--sf2);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.mk span{display:block;font-size:10px;font-weight:700;text-transform:uppercase;color:var(--mute)}
+.mk b{font-size:17px;font-weight:800;color:var(--navy)}
+
+/* Uploader */
+.uc{padding:22px 18px;text-align:center;border:2px dashed var(--blueB);cursor:pointer;transition:all .18s}
+.uc:hover{border-color:var(--blue);background:var(--blueS);transform:translateY(-2px)}
+.ptr{height:8px;background:var(--line2);border-radius:99px;overflow:hidden;margin-top:10px}
+.pf{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--blue),var(--grn));border-radius:99px;transition:width .3s}
+
+.sp{width:13px;height:13px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .7s linear infinite;display:inline-block;vertical-align:middle}
+@keyframes sp{to{transform:rotate(360deg)}}
+body.busy .ct{opacity:.65;pointer-events:none}
+
+.in-sm{padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fff;font:inherit;font-size:12px;color:var(--ink)}
+
+@media(max-width:1280px){.kg{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:1100px){.c8,.c4,.c6,.adm-c5,.adm-c7{grid-column:span 12}}
+@media(max-width:980px){.sg{grid-template-columns:1fr}.mkpis{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:900px){
+  .sb{position:fixed;left:0;top:0;transform:translateX(-101%);width:var(--sw);min-width:var(--sw)}
+  .sb.o{transform:none;box-shadow:var(--shL)}
+  .minis{grid-template-columns:1fr}
+  .ct{padding:12px}.tb{padding:0 12px;height:58px;min-height:58px}.pm,.ps,.spd{display:none}
+}
+@media(max-width:640px){.kg{grid-template-columns:1fr 1fr!important}.btn .lb{display:none}}
+.swal2-popup{font-family:var(--fn)!important;border-radius:14px!important}
+</style>
+</head>
+<body>
+
+<aside class="sb" id="sidebar">
+  <div class="sbB">
+    <div class="sbLogo">IA</div>
+    <div class="sbTxt">
+      <div class="sbN">India Automotives</div>
+      <div class="sbS">Incentive Tracker</div>
+    </div>
+  </div>
+  <nav class="sbNav">
+    <div class="sbl">Executive Views</div>
+    <button class="sbi on" data-t="Overview" data-tip="Overview">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+      <span class="sbi-lbl">Overview</span>
+    </button>
+    <button class="sbi" data-t="Summary" data-tip="Executive Summary">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+      <span class="sbi-lbl">Executive Summary</span>
+    </button>
+    <div class="sbl">Workforce</div>
+    <button class="sbi" data-t="Pickers" data-tip="Pickers">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
+      <span class="sbi-lbl">Pickers</span><span class="sbb" id="bdg-Picker">0</span>
+    </button>
+    <button class="sbi" data-t="Checkers" data-tip="Checkers">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+      <span class="sbi-lbl">Checkers</span><span class="sbb" id="bdg-Checker">0</span>
+    </button>
+    <button class="sbi" data-t="Helpers" data-tip="Helpers">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      <span class="sbi-lbl">Helpers</span><span class="sbb" id="bdg-Helper">0</span>
+    </button>
+    <button class="sbi" data-t="Binners" data-tip="Binners">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+      <span class="sbi-lbl">Binners</span><span class="sbb" id="bdg-Binner">0</span>
+    </button>
+    <div class="sbl">Floor & Admin</div>
+    <button class="sbi" data-t="Floor Wise" data-tip="Floor-Wise Payout">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M5 21V7l8-4 8 4v14"/></svg>
+      <span class="sbi-lbl">Floor-Wise Payout</span>
+    </button>
+    <button class="sbi" data-t="Unmapped" data-tip="Unmapped Fixer">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+      <span class="sbi-lbl">Unmapped Fixer</span><span class="sbb warn" id="bdg-Unmapped" hidden>0</span>
+    </button>
+    <button class="sbi" data-t="Uploader" data-tip="Uploader Center">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      <span class="sbi-lbl">Uploader Center</span>
+    </button>
+    <button class="sbi" data-t="Admin" data-tip="Admin Console">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <span class="sbi-lbl">Admin Console</span>
+    </button>
+  </nav>
+  <div class="sbF">
+    <div class="sbst"><span class="dot"></span><span class="sbF-txt">Supabase Connected</span></div>
+    <div class="sbF-txt" id="sbMeta">Live Sync • FastAPI</div>
+  </div>
+</aside>
+
+<div class="ws">
+  <div class="rib"></div>
+  <header class="tb">
+    <div class="tbl">
+      <button class="btn" id="menu" aria-label="Toggle Menu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
+      <div class="pt" id="pt">Overview</div><span class="ps">|</span><div class="pm" id="sub">Loading…</div>
+      <span class="spd" id="spdBadge" hidden>⚡ —</span>
+    </div>
+    <div class="tbr">
+      <button class="btn x" id="btnXls">⬇ <span class="lb">Export Excel</span></button>
+      <button class="btn p" id="btnSet">⚙ <span class="lb">Policy</span></button>
+      <button class="btn g" id="btnRef" title="Force Refresh from Supabase">↻</button>
+    </div>
+  </header>
+
+  <main class="ct">
+    <div class="ci">
+      <!-- Filter Bar + Quick Presets + Active Chips -->
+      <div class="card fwrap" id="fwrap">
+        <div class="presets">
+          <span class="pl">Quick Period:</span>
+          <button class="pchip" data-p="today">Today</button>
+          <button class="pchip" data-p="7d">Last 7 Days</button>
+          <button class="pchip" data-p="this_m">This Month</button>
+          <button class="pchip" data-p="last_m">Last Month</button>
+          <button class="pchip on" data-p="all">All Dates</button>
+        </div>
+        <div class="fbar" id="fbar">
+          <label>From date<input type="date" id="ff"></label>
+          <label>To date<input type="date" id="ft"></label>
+          <label data-f="month">Month<select id="mf"><option value="">All months</option></select></label>
+          <label data-f="role">Role<select id="fr"><option value="">All roles</option></select></label>
+          <label data-f="floor">Floor<select id="fl"><option value="">All floors</option></select></label>
+          <label data-f="status">Status<select id="fs"><option value="">All</option><option>Eligible</option><option>Not eligible</option></select></label>
+          <label data-f="name" style="flex:1;min-width:170px">Employee<input type="search" id="fq" placeholder="Search name…"></label>
+          <button class="btn" id="btnReset">↺ Reset</button>
+        </div>
+        <div class="chips" id="chips"></div>
+      </div>
+
+      <!-- 1. OVERVIEW -->
+      <section data-t="Overview">
+        <div class="alerts" id="alerts"></div>
+        <div class="kg" id="kpis"></div>
+        <div class="minis" id="mini"></div>
+        <div class="cg">
+          <div class="card c8"><div class="su navy"><span>Throughput &amp; Fill Rate Trend</span><span class="ss">Daily WMS Pick vs Billed Qty</span></div><div class="cb"><canvas id="c1"></canvas></div></div>
+          <div class="card c4"><div class="su blue"><span>Payout Allocation</span><span class="ss">By role</span></div><div class="cb"><canvas id="c5"></canvas></div></div>
+          <div class="card c6"><div class="su teal"><span>Daily Incentive Accrual</span><span class="ss">Stacked ₹ per day</span></div><div class="cb"><canvas id="c2"></canvas></div></div>
+          <div class="card c6"><div class="su pur"><span>Top 8 Earners</span><span class="ss">Highest combined payouts (click to inspect)</span></div><div class="cb"><canvas id="c4"></canvas></div></div>
+        </div>
+        <div class="card" id="near"></div>
+      </section>
+
+      <!-- 2. EXECUTIVE SUMMARY -->
+      <section data-t="Summary" hidden><div class="sg" id="sumwrap"></div></section>
+
+      <!-- 3-6. WORKFORCE ROLE VIEWS -->
+      <section data-t="Pickers" hidden><div class="card" id="t-Picker"></div></section>
+      <section data-t="Checkers" hidden><div class="card" id="t-Checker"></div></section>
+      <section data-t="Helpers" hidden><div class="card" id="t-Helper"></div></section>
+      <section data-t="Binners" hidden><div class="card" id="t-Binner"></div></section>
+
+      <!-- 7. FLOOR-WISE PAYOUT -->
+      <section data-t="Floor Wise" hidden>
+        <div class="dqbar" id="floorDq"></div>
+        <div class="card" id="t-floor-days" style="margin-bottom:15px"></div>
+        <div class="card" id="t-floor-summary" style="margin-bottom:15px"></div>
+        <div class="card" id="t-floor-payout"></div>
+      </section>
+
+      <!-- 8. UNMAPPED FIXER -->
+      <section data-t="Unmapped" hidden>
+        <div class="kg" style="grid-template-columns:repeat(4,minmax(0,1fr))" id="umKpis"></div>
+        <div class="card" style="margin-bottom:15px">
+          <div class="su navy"><span>1. Unconfigured Bin Prefixes (1-Click Map &amp; Save)</span><span class="ss" id="umPrefCnt">0 prefixes</span></div>
+          <div class="tw" style="max-height:300px">
+            <table>
+              <thead><tr><th class="l">Prefix</th><th>Qty</th><th>Parts</th><th class="l">Sample Bins</th><th class="l">Map to Floor</th><th>Action</th></tr></thead>
+              <tbody id="umPrefBody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card" style="margin-bottom:15px">
+          <div class="su blue">
+            <div><span>2. Unmapped Parts — Assign Missing Bin Locations</span><div class="ss" id="umPartCnt">0 parts</div></div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <div class="sw"><input id="umSearch" placeholder="Search part no…"></div>
+              <select id="umIssue" class="in-sm" style="background:rgba(255,255,255,.92)"><option value="">All issues</option><option>Missing in Stock Master</option><option>Blank Bin in Stock</option></select>
+              <select id="umLimit" class="in-sm" style="background:rgba(255,255,255,.92)"><option value="50">Top 50</option><option value="100">Top 100</option><option value="250">Top 250</option><option value="0">All</option></select>
+              <button class="btn x sm" id="btnUmXls">⬇ Excel</button>
+              <button class="btn w sm" id="btnUmSave">💾 Save Bins</button>
+            </div>
+          </div>
+          <div class="tw" style="max-height:420px">
+            <table>
+              <thead><tr><th class="l">Part No</th><th class="l">Issue</th><th>Bills</th><th>Total Qty</th><th class="l">New Bin Location</th></tr></thead>
+              <tbody id="umPartBody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <div class="su pur"><span>3. Bulk Fix via Excel / CSV Upload</span><span class="ss">Columns: Part No + New Bin Location</span></div>
+          <div style="padding:18px;display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+            <input type="file" id="umBulkFile" accept=".csv,.xls,.xlsx" class="in-sm">
+            <button class="btn p" id="btnUmBulk">🚀 Upload &amp; Apply Fixes</button>
+            <span style="color:var(--mute);font-size:12px" id="umBulkStatus">Download Excel above, fill bins with your storekeeper, and upload here.</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 9. UPLOADER CENTER -->
+      <section data-t="Uploader" hidden>
+        <div class="kg" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+          <div class="card uc" onclick="document.getElementById('up-wms').click()">
+            <div style="font-size:30px;margin-bottom:6px">📄</div>
+            <h4 style="color:var(--navy);margin-bottom:3px">WMS Lifecycle Report</h4>
+            <p style="color:var(--mute);font-size:11.5px">raw_data (.xls / .xlsx / .csv)</p>
+            <div class="kv" id="cnt-wms" style="font-size:24px;margin:10px 0">0</div>
+            <input type="file" id="up-wms" accept=".xls,.xlsx,.csv" hidden onclick="event.stopPropagation()">
+            <button class="btn p" type="button">Upload WMS</button>
+          </div>
+          <div class="card uc" onclick="document.getElementById('up-bill').click()">
+            <div style="font-size:30px;margin-bottom:6px">🧾</div>
+            <h4 style="color:var(--navy);margin-bottom:3px">Billing Detail Report</h4>
+            <p style="color:var(--mute);font-size:11.5px">bill_data (.xls / .xlsx / .csv)</p>
+            <div class="kv" id="cnt-bill" style="font-size:24px;margin:10px 0">0</div>
+            <input type="file" id="up-bill" accept=".xls,.xlsx,.csv" hidden onclick="event.stopPropagation()">
+            <button class="btn x" type="button">Upload Billing</button>
+          </div>
+          <div class="card uc" onclick="document.getElementById('up-stf').click()">
+            <div style="font-size:30px;margin-bottom:6px">🚚</div>
+            <h4 style="color:var(--navy);margin-bottom:3px">Stock Transfer Report</h4>
+            <p style="color:var(--mute);font-size:11.5px">stock_transfer (.xls / .xlsx / .csv)</p>
+            <div class="kv" id="cnt-stf" style="font-size:24px;margin:10px 0">0</div>
+            <input type="file" id="up-stf" accept=".xls,.xlsx,.csv" hidden onclick="event.stopPropagation()">
+            <button class="btn p" type="button">Upload Transfer</button>
+          </div>
+          <div class="card uc" onclick="document.getElementById('up-stock').click()">
+            <div style="font-size:30px;margin-bottom:6px">📦</div>
+            <h4 style="color:var(--navy);margin-bottom:3px">Stock / Bin Master</h4>
+            <p style="color:var(--mute);font-size:11.5px">stock_data (.xls / .xlsx / .csv)</p>
+            <div class="kv" id="cnt-stock" style="font-size:24px;margin:10px 0">0</div>
+            <input type="file" id="up-stock" accept=".xls,.xlsx,.csv" hidden onclick="event.stopPropagation()">
+            <button class="btn p" type="button" style="background:linear-gradient(135deg,var(--teal),#0f766e);border-color:var(--teal)">Upload Stock</button>
+          </div>
+        </div>
+        <div class="card" style="padding:18px;margin-top:14px">
+          <div style="font-weight:700;color:var(--navy)">Upload Status</div>
+          <div id="up-status" style="font-size:12px;color:var(--mute);margin-top:2px">Click any card above to replace that table in Supabase (chunked 2,000 rows/batch).</div>
+          <div class="ptr"><i class="pf" id="up-bar"></i></div>
+        </div>
+      </section>
+
+      <!-- 10. ADMIN CONSOLE -->
+      <section data-t="Admin" hidden>
+        <div class="adm-grid">
+          <div class="card adm-c5">
+            <div class="su navy"><span>1. Floor Master</span><div style="display:flex;gap:6px"><button class="btn w sm" id="btnAFM">+ Floor</button><button class="btn p sm" id="btnSFM">Save</button></div></div>
+            <div class="adm-body" id="floorMasterList"></div>
+          </div>
+          <div class="card adm-c7">
+            <div class="su blue"><span id="fsTitle">2. Floor Share % (FF% ≥ 85%)</span><div style="display:flex;gap:6px"><button class="btn w sm" id="btnAFR">+ Rule</button><button class="btn p sm" id="btnSFR">Save Rules</button></div></div>
+            <div class="tw" style="max-height:320px">
+              <table>
+                <thead><tr><th class="l">Floor</th><th>Rate (₹)</th><th>Min Qty</th><th>Share %</th><th class="l">Notes</th><th></th></tr></thead>
+                <tbody id="floorCfgBody"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="card adm-c12">
+            <div class="su pur"><div><span>3. Binner Workforce Assignment</span><span class="ss" id="bwCount" style="margin-left:8px"></span></div><button class="btn w sm" id="btnABR">+ Add Binner</button></div>
+            <div class="tw" style="max-height:400px">
+              <table>
+                <thead><tr><th class="l">Floor</th><th class="l">Binner Name</th><th class="l">Notes</th><th>Actions</th></tr></thead>
+                <tbody id="binnerCfgBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<!-- Overlay -->
+<div class="ov" id="ov"></div>
+
+<!-- Policy Config Drawer with Live What-If Preview -->
+<aside class="dw" id="dw">
+  <div class="su navy"><span style="font-size:14.5px">⚙ Policy Configuration</span><button class="btn g" id="btnClose" style="color:#fff">✕</button></div>
+  <div class="db">
+    <div class="whatif" id="whatIfBox">
+      <span>Live What-If Estimate</span>
+      <b id="whatIfVal">₹0 → ₹0</b>
+    </div>
+    <div id="form"></div>
+  </div>
+  <div class="df"><button class="btn" id="btnCan">Cancel</button><button class="btn p" id="btnSave">Save &amp; Recalculate</button></div>
+</aside>
+
+<!-- Employee 360° Scorecard Modal -->
+<div class="modal" id="empModal">
+  <div class="mbox">
+    <div class="su navy" id="empModalHdr">
+      <div><span id="empName" style="font-size:15px">Employee</span><div class="ss" id="empSub"></div></div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="btn w sm" id="btnCopyWa">📋 Copy Slip</button>
+        <button class="btn g" id="btnEmpClose" style="color:#fff">✕</button>
+      </div>
+    </div>
+    <div class="mbody">
+      <div class="mkpis" id="empKpis"></div>
+      <div class="card" style="padding:12px;margin-bottom:14px;height:210px"><canvas id="empChart"></canvas></div>
+      <div class="card">
+        <div class="tw" style="max-height:240px">
+          <table>
+            <thead><tr><th class="l">Date</th><th class="l">Floor</th><th>Pick</th><th>Billed</th><th>FF%</th><th>Incentive</th><th class="l">Status</th></tr></thead>
+            <tbody id="empDailyBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+'use strict';
+var D=null,charts=[],empChartInst=null,$=function(id){return document.getElementById(id)};
+var inr=function(n){return Math.round(n||0).toLocaleString('en-IN')};
+var esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})};
+var fd=function(k){if(!k)return'';var p=k.split('-');return new Date(+p[0],+p[1]-1,+p[2]).toLocaleDateString('en-GB',{day:'2-digit',month:'short'})};
+var pct=function(n){return((n||0)*100).toFixed(1)+'%'};
+var monthName=function(m){if(!m)return'';var p=m.split('-');return new Date(+p[0],+p[1]-1,1).toLocaleDateString('en-GB',{month:'short',year:'numeric'})};
+
+var Toast=Swal.mixin({toast:true,position:'top-end',showConfirmButton:false,timer:2600,timerProgressBar:true});
+function toast(m,icon){Toast.fire({icon:icon||'success',title:m})}
+function fail(e){var m=(e&&e.message)||String(e);Swal.fire({icon:'error',title:'Error',text:m,confirmButtonColor:'#002b5c'})}
+
+var ROLES=['Picker','Checker','Helper','Binner'];
+var F={month:'',role:'',name:'',status:'',floor:''};
+var TAB='Overview';
+var NEED={Overview:'month role name status',Summary:'month role name status',Pickers:'month name status floor',Checkers:'month name status floor',Helpers:'month name status floor',Binners:'month name status floor','Floor Wise':'month name floor status',Unmapped:'',Uploader:'',Admin:''};
+var FM=[],FS=[],BW=[],CFG={};
+
+function reqJson(url,opts){
+  return fetch(url,opts).then(function(r){
+    if(!r.ok)return r.json().catch(function(){return{detail:r.statusText}}).then(function(j){throw new Error(j.detail||'Request failed')});
+    return r.json();
+  });
+}
+
+function load(force){
+  $('sub').innerHTML='<span class="sp" style="color:var(--blue)"></span> Loading…';
+  document.body.classList.add('busy');
+  var qs=new URLSearchParams({from_date:$('ff').value,to_date:$('ft').value}).toString();
+  var url=force?'/api/refresh?'+qs:'/api/data?'+qs;
+  return reqJson(url,{method:force?'POST':'GET'}).then(function(d){
+    D=d;CFG=d.cfg||{};FM=JSON.parse(JSON.stringify(d.floorMaster||[]));FS=JSON.parse(JSON.stringify(d.floorShares||[]));BW=JSON.parse(JSON.stringify(d.binnerWorkforce||[]));
+    rend();document.body.classList.remove('busy');
+  }).catch(function(e){document.body.classList.remove('busy');$('sub').textContent='Error';fail(e)});
+}
+
+function setOpts(id,list,all,lbl){
+  var s=$(id),cur=s.value;
+  s.innerHTML='<option value="">'+all+'</option>'+list.map(function(x){return'<option value="'+esc(x)+'">'+esc(lbl?lbl(x):x)+'</option>'}).join('');
+  s.value=list.indexOf(cur)>-1?cur:'';
+}
+function readF(){F={month:$('mf').value,role:$('fr').value,name:$('fq').value.trim(),status:$('fs').value,floor:$('fl').value}}
+function showFilters(){
+  var hideBar=(TAB==='Uploader'||TAB==='Admin'||TAB==='Unmapped');
+  $('fwrap').hidden=hideBar;
+  var use=(NEED[TAB]||'').split(' ');
+  [].forEach.call(document.querySelectorAll('#fbar [data-f]'),function(e){e.hidden=use.indexOf(e.getAttribute('data-f'))<0});
+}
+function renderChips(){
+  var list=[];
+  if($('ff').value)list.push(['From: '+$('ff').value,function(){$('ff').value='';load()}]);
+  if($('ft').value)list.push(['To: '+$('ft').value,function(){$('ft').value='';load()}]);
+  if(F.month)list.push(['Month: '+monthName(F.month),function(){$('mf').value='';readF();views()}]);
+  if(F.role)list.push(['Role: '+F.role,function(){$('fr').value='';readF();views()}]);
+  if(F.floor)list.push(['Floor: '+F.floor,function(){$('fl').value='';readF();views()}]);
+  if(F.status)list.push(['Status: '+F.status,function(){$('fs').value='';readF();views()}]);
+  if(F.name)list.push(['Search: '+F.name,function(){$('fq').value='';readF();views()}]);
+  var el=$('chips');el.innerHTML='';
+  list.forEach(function(item){
+    var s=document.createElement('span');s.className='achip';s.textContent=item[0]+' ';
+    var b=document.createElement('button');b.textContent='×';b.onclick=item[1];s.appendChild(b);el.appendChild(s);
+  });
+}
+
+function flt(rows,view){
+  var use=(NEED[view]||'').split(' '),ql=F.name.toLowerCase();
+  return (rows||[]).filter(function(r){
+    return use.every(function(k){
+      var v=F[k];if(!k||!v)return true;
+      if(k==='month')return (r.month||'')===v;
+      if(k==='role')return r.role===v;
+      if(k==='name')return String(r.name||r.binner_name||'').toLowerCase().indexOf(ql)>-1;
+      if(k==='floor')return String(r.floor||'').split(',').map(function(x){return x.trim()}).indexOf(v)>-1;
+      if(k==='status'){var ok=r.eligible!==undefined?!!r.eligible:(r.status==='Eligible'||r.floor_ok===true);return v==='Eligible'?ok:!ok}
+      return true;
+    });
+  });
+}
+
+function rend(){
+  var dr=D.dateRange||{};
+  $('sub').textContent=!D.empty?(fd(dr.from)+' – '+fd(dr.to)+' · '+D.kpis.working_days+' working days'):'No data yet — upload WMS file';
+  $('spdBadge').hidden=false;$('spdBadge').textContent='⚡ '+D.loadMs+' ms';
+  $('sbMeta').textContent='Basis: '+CFG.DATE_BASIS+' • FF ≥ '+Math.round((CFG.PICKER_MIN_RATIO||0.85)*100)+'%';
+  $('fsTitle').textContent='2. Floor Share % (FF% ≥ '+Math.round((CFG.PICKER_MIN_RATIO||0.85)*100)+'%)';
+
+  var rc=D.kpis.role_counts||{};
+  ROLES.forEach(function(r){$('bdg-'+r).textContent=rc[r]||0});
+  var umCnt=(D.unmapped&&D.unmapped.summary)?D.unmapped.summary.unmapped_parts_count:0;
+  var ub=$('bdg-Unmapped');ub.hidden=umCnt<=0;ub.textContent=inr(umCnt);
+
+  setOpts('mf',D.availableMonths||[],'All months',monthName);
+  setOpts('fr',ROLES,'All roles');
+  setOpts('fl',D.availableFloors||[],'All floors');
+  readF();showFilters();
+
+  $('cnt-wms').textContent=inr(D.counts.raw_data||0);
+  $('cnt-bill').textContent=inr(D.counts.bill_data||0);
+  $('cnt-stf').textContent=inr(D.counts.stock_transfer||0);
+  $('cnt-stock').textContent=inr(D.counts.stock_data||0);
+
+  renderFM();renderFS();renderBW();renderUnmapped();views();
+}
+
+function switchTab(tab){
+  TAB=tab;
+  [].forEach.call(document.querySelectorAll('.sbi'),function(x){x.classList.toggle('on',x.getAttribute('data-t')===tab)});
+  var act=document.querySelector('.sbi[data-t="'+tab+'"]');
+  $('pt').textContent=act?act.getAttribute('data-tip'):tab;
+  [].forEach.call(document.querySelectorAll('section[data-t]'),function(s){s.hidden=s.getAttribute('data-t')!==tab});
+  if(D)showFilters();
+  closeOverlays();
+}
+
+function views(){
+  charts.forEach(function(c){c.destroy()});charts=[];
+  renderChips();
+  renderAlerts();renderKpis();renderCharts();renderRoleTables();renderSummary();renderFloorViews();
+}
+function total(rows,k){return (rows||[]).reduce(function(a,r){return a+(+r[k]||0)},0)}
+function pill(s){
+  var sl=String(s||'').toLowerCase();
+  var c=sl==='eligible'?'ok':(sl.indexOf('no floor')>-1?'nt':(sl.indexOf('gate')>-1?'ga':'no'));
+  return '<span class="pill '+c+'">'+esc(s)+'</span>';
+}
+
+function renderAlerts(){
+  var S=flt(D.monthlyRows,'Overview'),days=(D.dailyTotals||[]).filter(function(d){return !F.month||d.month===F.month});
+  var pick=total(days,'wms_pick'),billed=total(days,'wms_billed'),ff=pick?billed/pick:0;
+  var target=CFG.PICKER_MIN_RATIO||0.85;
+  var um=D.unmapped&&D.unmapped.summary||{};
+  var nm=flt(D.nearMiss,'Overview'),pot=total(nm,'potential_inr');
+  var h='';
+  if(pick>0&&ff<target){
+    h+='<div class="al bad"><span>⚠️ Warehouse Fill Rate <b>'+pct(ff)+'</b> is <b>'+((target-ff)*100).toFixed(1)+'%</b> below target ('+Math.round(target*100)+'%)</span></div>';
+  }else if(pick>0){
+    h+='<div class="al ok"><span>✅ Fill Rate <b>'+pct(ff)+'</b> meets target ('+Math.round(target*100)+'%)</span></div>';
+  }
+  if(um.total_recoverable_qty>0){
+    h+='<div class="al warn"><span>🛠️ <b>'+inr(um.unmapped_parts_count)+'</b> unmapped parts &amp; <b>'+um.unconfigured_prefixes_count+'</b> prefixes ('+inr(um.total_recoverable_qty)+' qty)</span><button class="al-act" onclick="window._goTab(\'Unmapped\')">Fix Now →</button></div>';
+  }
+  if(nm.length>0){
+    h+='<div class="al"><span>💡 <b>'+nm.length+'</b> near-miss picker days (potential <b>₹'+inr(pot)+'</b>)</span><button class="al-act" onclick="document.getElementById(\'near\').scrollIntoView({behavior:\'smooth\'})">View List</button></div>';
+  }
+  $('alerts').innerHTML=h;
+}
+window._goTab=switchTab;
+
+function renderKpis(){
+  var S=flt(D.monthlyRows,'Overview'),days=(D.dailyTotals||[]).filter(function(d){return !F.month||d.month===F.month});
+  var tot=total(S,'incentive'),billed=total(days,'wms_billed'),pick=total(days,'wms_pick');
+  var ff=pick?billed/pick:0,target=CFG.PICKER_MIN_RATIO||0.85;
+  var uniq=function(rows){var o={};rows.forEach(function(s){if(s.incentive>0)o[s.name]=1});return Object.keys(o).length};
+
+  var h='<div class="card kpi h"><div class="kl">Total Incentive Pool</div><div class="kv">₹'+inr(tot)+'</div><div class="kf">'+uniq(S)+' eligible • '+CFG.DATE_BASIS+'</div></div>';
+  var cls={Picker:'am',Checker:'gn',Helper:'pu',Binner:'rd'};
+  ROLES.forEach(function(role){
+    var rs=S.filter(function(s){return s.role===role}),v=total(rs,'incentive');
+    h+='<div class="card kpi '+cls[role]+'"><div class="kl">'+role+' Pool</div><div class="kv">₹'+inr(v)+'</div><div class="kf">'+uniq(rs)+' eligible</div><div class="kbr"><i style="width:'+(tot?Math.min(100,v/tot*100):0)+'%"></i></div></div>';
+  });
+  $('kpis').innerHTML=h;
+
+  var ffCol=ff>=target?'#059669':'#ed1c24';
+  $('mini').innerHTML=
+    '<div class="card mini"><div class="mini-top"><span>WMS Billed Qty</span><b>'+inr(billed)+'</b></div><div class="kf">Out of '+inr(pick)+' picked units</div></div>'+
+    '<div class="card mini"><div class="mini-top"><span>Fill Rate vs '+Math.round(target*100)+'% Target</span><b style="color:'+ffCol+'">'+pct(ff)+'</b></div><div class="gauge"><i style="width:'+Math.min(100,ff*100)+'%;background:'+ffCol+'"></i></div></div>'+
+    '<div class="card mini"><div class="mini-top"><span>Working Days</span><b>'+inr(days.length)+'</b></div><div class="kf">Active operational days</div></div>';
+}
+
+function renderCharts(){
+  if(!window.Chart)return;
+  var days=(D.dailyTotals||[]).filter(function(d){return !F.month||d.month===F.month});
+  var lab=days.map(function(d){return fd(d.date)});
+  var S=flt(D.monthlyRows,'Overview');
+  var roleByDay={};
+  flt(D.dailyRows,'Overview').forEach(function(r){
+    var x=roleByDay[r.date]||(roleByDay[r.date]={Picker:0,Checker:0,Helper:0,Binner:0});
+    x[r.role]+=r.incentive;
+  });
+  var col={Picker:'#1e40af',Checker:'#0f766e',Helper:'#7c3aed',Binner:'#ed1c24'};
+  var leg={position:'bottom',labels:{usePointStyle:true,boxWidth:8,font:{family:'Inter',size:11}}};
+
+  charts.push(new Chart($('c1'),{type:'bar',data:{labels:lab,datasets:[{label:'Pick Qty',data:days.map(function(d){return d.wms_pick}),backgroundColor:'#cbd5e1',borderRadius:4},{label:'Billed Qty',data:days.map(function(d){return d.wms_billed}),backgroundColor:'#1e40af',borderRadius:4}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:leg}}}));
+  charts.push(new Chart($('c5'),{type:'doughnut',data:{labels:ROLES,datasets:[{data:ROLES.map(function(r){return total(S.filter(function(s){return s.role===r}),'incentive')}),backgroundColor:ROLES.map(function(r){return col[r]}),borderColor:'#fff',borderWidth:3}]},options:{responsive:true,maintainAspectRatio:false,cutout:'68%',plugins:{legend:leg}}}));
+  charts.push(new Chart($('c2'),{type:'bar',data:{labels:lab,datasets:ROLES.map(function(r){return{label:r,data:days.map(function(d){return Math.round((roleByDay[d.date]||{})[r]||0)}),backgroundColor:col[r]}})},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:leg},scales:{x:{stacked:true},y:{stacked:true}}}}));
+
+  var empAgg={};
+  S.forEach(function(r){if(r.incentive>0){var k=r.name+'||'+r.role;empAgg[k]=(empAgg[k]||0)+r.incentive}});
+  var te=Object.keys(empAgg).map(function(k){var p=k.split('||');return{name:p[0],role:p[1],val:empAgg[k]}}).sort(function(a,b){return b.val-a.val}).slice(0,8);
+  charts.push(new Chart($('c4'),{type:'bar',data:{labels:te.map(function(p){return p.name+' ('+p.role[0]+')'}),datasets:[{data:te.map(function(p){return p.val}),backgroundColor:te.map(function(p){return col[p.role]}),borderRadius:5,barThickness:16}]},options:{indexAxis:'y',responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},onClick:function(e,els){if(els.length){var p=te[els[0].index];openEmpModal(p.name,p.role)}}}}));
+}
+
+function showVal(c,v){
+  if(v==null)v='';
+  switch(c.t){
+    case 'money':return '₹'+inr(v);
+    case 'int':return inr(v);
+    case 'rate':return '₹'+(+v).toFixed(2);
+    case 'share':return (+v).toFixed(1)+'%';
+    case 'pct':return pct(v);
+    case 'date':return fd(v);
+    case 'month':return v?monthName(v):'';
+    case 'status':return pill(v);
+    default:return esc(v);
+  }
+}
+
+function buildTable(host,title,cols,rows,o){
+  o=o||{};var el=$(host);if(!el)return;
+  var st={key:o.sort||null,dir:o.dir||-1,q:'',page:0},PER=50;
+  el.innerHTML='<div class="su '+(o.hdr||'navy')+'"><div><span>'+esc(title)+'</span><div class="ss"></div></div><div style="display:flex;gap:8px;align-items:center"><div class="sw"><input placeholder="Search…"></div><button class="btn x sm">⬇ Excel</button></div></div><div class="tw"></div><div class="pg"></div>';
+  var wrap=el.querySelector('.tw'),pg=el.querySelector('.pg'),info=el.querySelector('.ss');
+
+  function data(){
+    var d=rows;
+    if(st.q)d=d.filter(function(r){return cols.some(function(c){return String(r[c.k]==null?'':r[c.k]).toLowerCase().indexOf(st.q)>-1})});
+    if(st.key)d=d.slice().sort(function(a,b){var x=a[st.key],y=b[st.key];if(typeof x==='string'){x=x.toLowerCase();y=String(y||'').toLowerCase()}return(x<y?-1:x>y?1:0)*st.dir});
+    return d;
+  }
+  function draw(){
+    var d=data(),pages=Math.max(1,Math.ceil(d.length/PER));st.page=Math.min(st.page,pages-1);
+    info.textContent=inr(d.length)+' records'+(o.sumAmt?' • ₹'+inr(total(d,o.sumAmt)):'');
+    var cls=function(c){return(c.t==='text'||!c.t)?' class="l"':''};
+    var h='<table><thead><tr>'+cols.map(function(c){return '<th data-k="'+c.k+'"'+cls(c)+'>'+esc(c.l)+(st.key===c.k?(st.dir>0?' ▲':' ▼'):'')+'</th>'}).join('')+'</tr></thead><tbody>';
+    h+=d.slice(st.page*PER,(st.page+1)*PER).map(function(r){
+      var clickAttr=o.onRow?' class="clickable" data-rn="'+esc(r.name||'')+'" data-rr="'+esc(r.role||o.role||'')+'"':'';
+      return '<tr'+clickAttr+'>'+cols.map(function(c){return '<td'+cls(c)+'>'+showVal(c,r[c.k])+'</td>'}).join('')+'</tr>';
+    }).join('');
+    if(!d.length)h+='<tr><td class="empty" colspan="'+cols.length+'">No records match active filters</td></tr>';
+    h+='</tbody>';
+    if(d.length&&cols.some(function(c){return c.sum}))h+='<tfoot><tr>'+cols.map(function(c,i){return i===0?'<td class="l">TOTAL</td>':'<td>'+(c.sum?showVal(c,total(d,c.k)):'')+'</td>'}).join('')+'</tr></tfoot>';
+    wrap.innerHTML=h+'</table>';
+    pg.innerHTML=pages>1?'<button class="btn sm" data-d="-1"'+(st.page?'':' disabled')+'>‹ Prev</button><span>Page '+(st.page+1)+' / '+pages+'</span><button class="btn sm" data-d="1"'+(st.page<pages-1?'':' disabled')+'>Next ›</button>':'';
+    [].forEach.call(wrap.querySelectorAll('th[data-k]'),function(th){th.onclick=function(){var k=th.getAttribute('data-k');st.dir=st.key===k?-st.dir:-1;st.key=k;draw()}});
+    if(o.onRow)[].forEach.call(wrap.querySelectorAll('tbody tr.clickable'),function(tr){tr.onclick=function(){openEmpModal(tr.getAttribute('data-rn'),tr.getAttribute('data-rr'))}});
+  }
+  pg.onclick=function(e){var b=e.target.closest('button[data-d]');if(b){st.page+=+b.getAttribute('data-d');draw()}};
+  el.querySelector('input').oninput=function(){st.q=this.value.toLowerCase();st.page=0;draw()};
+  el.querySelector('.x').onclick=function(){downloadExport(o.sheet||'all')};
+  draw();
+}
+
+var C=function(k,l,t,sum){return{k:k,l:l,t:t||'text',sum:sum}};
+function renderRoleTables(){
+  var hdr={Picker:'blue',Checker:'teal',Helper:'pur',Binner:'red'};
+  ROLES.forEach(function(role){
+    var v=role+'s',rows=flt(D.monthlyRows.filter(function(r){return r.role===role}),v);
+    var cols=[C('name',role),C('month','Month','month'),C('floor','Floor'),C('days','Days','int'),C('elig_days','Elig Days','int'),C('pick','Pick Qty','int',1),C('billed','Billed Qty','int',1),C('ratio','FF%','pct'),C('rate','Rate','rate'),C('gross','Gross','money',1),C('incentive','Incentive','money',1),C('status','Status','status')];
+    buildTable('t-'+role,role+' Performance (click row for 360° Scorecard)',cols,rows,{sort:'incentive',hdr:hdr[role],sheet:role,sumAmt:'incentive',onRow:true,role:role});
+  });
+  var nm=flt(D.nearMiss,'Overview');
+  buildTable('near','Near-Miss Coaching List (Top 40 Pickers ≥ 80% min qty)',[C('name','Picker'),C('date','Date','date'),C('floor','Floor'),C('pick','Pick','int'),C('billed','Billed','int'),C('ratio','FF%','pct'),C('gap_qty','Qty Gap','int'),C('potential_inr','Potential','money',1),C('reason','Reason','status')],nm,{sort:'billed',hdr:'navy',sheet:'near',sumAmt:'potential_inr',onRow:true,role:'Picker'});
+}
+
+function renderSummary(){
+  var h=$('sumwrap'),S=flt(D.monthlyRows,'Summary');h.innerHTML='';
+  var hdr={Picker:'blue',Checker:'teal',Helper:'pur',Binner:'red'};
+  (F.role?[F.role]:ROLES).forEach(function(role){
+    var rows=S.filter(function(s){return s.role===role});
+    var card=document.createElement('div');card.className='card';
+    card.innerHTML='<div class="su '+hdr[role]+'"><span>'+role+'s ('+rows.length+')</span><b>₹'+inr(total(rows,'incentive'))+'</b></div><div class="tw"><table><thead><tr><th class="l">Name</th><th>Month</th><th>Inc (₹)</th><th class="l">Status</th></tr></thead><tbody>'+(rows.map(function(r){return '<tr class="clickable" data-rn="'+esc(r.name)+'" data-rr="'+role+'"><td class="l"><b>'+esc(r.name)+'</b></td><td>'+monthName(r.month)+'</td><td>₹'+inr(r.incentive)+'</td><td class="l">'+pill(r.status)+'</td></tr>'}).join('')||'<tr><td colspan="4" class="empty">No records</td></tr>')+'</tbody></table></div>';
+    [].forEach.call(card.querySelectorAll('tr.clickable'),function(tr){tr.onclick=function(){openEmpModal(tr.getAttribute('data-rn'),tr.getAttribute('data-rr'))}});
+    h.appendChild(card);
+  });
+}
+
+function renderFloorViews(){
+  var ls=D.lookupStats||{};
+  var other=ls.other_floor_qty?Object.keys(ls.other_floor_qty).map(function(k){return k+': '+inr(ls.other_floor_qty[k])}).join(', '):'';
+  $('floorDq').innerHTML=
+    '<span><b>WMS Bills:</b> '+inr(ls.total_wms_bills||0)+'</span>'+
+    '<span><b>Matched:</b> '+inr(ls.matched_bills||0)+'</span>'+
+    '<span><b>Unmatched:</b> '+inr(ls.unmatched_bills||0)+'</span>'+
+    '<span><b>Stock Keys:</b> '+inr(ls.stock_keys_loaded||0)+'</span>'+
+    (ls.unmapped_qty>0?'<span style="color:#b91c1c"><b>Unmapped:</b> '+inr(ls.unmapped_qty)+' ('+inr(ls.unmapped_parts_count)+' parts)</span>':'')+
+    (other?'<span style="color:#b45309"><b>Unconfigured:</b> '+esc(other)+'</span>':'')+
+    ((ls.unmapped_qty>0||other)?'<button class="btn sm d" style="margin-left:auto" onclick="window._goTab(\'Unmapped\')">🛠️ Fix Unmapped</button>':'');
+
+  var dfStatus=flt(D.dayFloorStatus||[],'Floor Wise');
+  buildTable('t-floor-days','(a) Day-Wise & Floor-Wise Pool Status',[C('date','Date','date'),C('floor','Floor'),C('wms_pick','WMS Pick','int'),C('wms_billed','WMS Billed','int'),C('wms_ff_ratio','WMS FF%','pct'),C('floor_pick','Floor Pick','int'),C('floor_billed','Floor Billed','int',1),C('rate','Rate','rate'),C('binners_count','Binners','int'),C('floor_pool','Pool (₹)','money',1),C('per_binner_inr','Per Binner','money'),C('status','Status','status')],dfStatus,{sort:'date',dir:1,hdr:'navy',sheet:'floor_days',sumAmt:'floor_pool'});
+
+  var fpSum=flt(D.floorPoolSummary||[],'Floor Wise');
+  buildTable('t-floor-summary','(b) Floor-Wise Pool Summary',[C('floor','Floor'),C('rate','Rate','rate'),C('min_qty','Min Qty','int'),C('share_pct','Share %','share'),C('binners_count','Binners','int'),C('binners','Assigned Names'),C('working_days','Days','int'),C('elig_days','Elig Days','int'),C('pick_qty','Pick Qty','int',1),C('billed_qty','Billed Qty','int',1),C('pool_inr','Total Pool (₹)','money',1)],fpSum,{sort:'pool_inr',hdr:'blue',sheet:'floor_pool',sumAmt:'pool_inr'});
+
+  var bsSum=flt(D.binnerSplitSummary||[],'Floor Wise');
+  buildTable('t-floor-payout','(c) Binner Floor-Wise Equal Split',[C('floor','Floor'),C('binner_name','Binner'),C('month','Month','month'),C('days','Days','int'),C('elig_days','Elig Days','int'),C('floor_billed','Floor Billed','int',1),C('total_share_inr','Equal Split (₹)','money',1),C('status','Status','status')],bsSum,{sort:'total_share_inr',hdr:'pur',sheet:'binner_split',sumAmt:'total_share_inr'});
+}
+
+/* ---- Employee 360 Scorecard Modal ---- */
+var lastSlipText='';
+function openEmpModal(name,role){
+  if(!name||!role)return;
+  var rows=(D.dailyRows||[]).filter(function(r){return r.name===name&&r.role===role}).sort(function(a,b){return a.date<b.date?-1:1});
+  var pick=total(rows,'pick'),billed=total(rows,'billed'),inc=total(rows,'incentive'),gross=total(rows,'gross');
+  var elig=rows.filter(function(r){return r.eligible}).length;
+  var ff=pick?billed/pick:0;
+  var hdrCol={Picker:'blue',Checker:'teal',Helper:'pur',Binner:'red'}[role]||'navy';
+  $('empModalHdr').className='su '+hdrCol;
+  $('empName').textContent=name;
+  $('empSub').textContent=role+' • '+rows.length+' days worked • '+elig+' eligible days';
+  $('empKpis').innerHTML=
+    '<div class="mk"><span>Final Incentive</span><b style="color:var(--grn)">₹'+inr(inc)+'</b></div>'+
+    '<div class="mk"><span>Potential Lost</span><b style="color:var(--red)">₹'+inr(Math.max(0,gross-inc))+'</b></div>'+
+    '<div class="mk"><span>Total Billed Qty</span><b>'+inr(billed)+'</b></div>'+
+    '<div class="mk"><span>Avg Fill Rate</span><b>'+pct(ff)+'</b></div>';
+
+  lastSlipText='India Automotives — Incentive Slip\nEmployee: '+name+' ('+role+')\nDays: '+rows.length+' ('+elig+' eligible)\nPick Qty: '+inr(pick)+' | Billed Qty: '+inr(billed)+' | FF%: '+pct(ff)+'\nFinal Incentive: ₹'+inr(inc);
+
+  $('empDailyBody').innerHTML=rows.map(function(r){
+    return '<tr><td class="l">'+fd(r.date)+'</td><td class="l">'+esc(r.floor||'—')+'</td><td>'+inr(r.pick)+'</td><td>'+inr(r.billed)+'</td><td>'+pct(r.ratio)+'</td><td><b>₹'+inr(r.incentive)+'</b></td><td class="l">'+pill(r.reason)+'</td></tr>';
+  }).join('')||'<tr><td colspan="7" class="empty">No daily rows</td></tr>';
+
+  if(empChartInst)empChartInst.destroy();
+  empChartInst=new Chart($('empChart'),{type:'bar',data:{labels:rows.map(function(r){return fd(r.date)}),datasets:[{label:'Incentive ₹',data:rows.map(function(r){return r.incentive}),backgroundColor:rows.map(function(r){return r.eligible?'#059669':'#fca5a5'}),borderRadius:4}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}}}});
+
+  $('empModal').classList.add('o');$('ov').classList.add('o');
+}
+$('btnEmpClose').onclick=closeOverlays;
+$('btnCopyWa').onclick=function(){
+  if(navigator.clipboard)navigator.clipboard.writeText(lastSlipText).then(function(){toast('Slip copied for WhatsApp!')});
+  else toast('Clipboard unavailable','warning');
+};
+
+/* ---- Unmapped Fixer ---- */
+function renderUnmapped(){
+  var um=D.unmapped||{unmapped_parts:[],unconfigured_prefixes:[],summary:{}},s=um.summary||{};
+  $('umKpis').innerHTML=
+    '<div class="card kpi rd"><div class="kl">Unmapped Qty</div><div class="kv" style="color:var(--red)">'+inr(s.unmapped_qty||0)+'</div><div class="kf">Missing/blank bin in stock_data</div></div>'+
+    '<div class="card kpi am"><div class="kl">Unmapped Parts</div><div class="kv">'+inr(s.unmapped_parts_count||0)+'</div><div class="kf">Sorted highest volume first</div></div>'+
+    '<div class="card kpi"><div class="kl">Unconfigured Prefix Qty</div><div class="kv" style="color:var(--amb)">'+inr(s.unconfigured_qty||0)+'</div><div class="kf">'+(s.unconfigured_prefixes_count||0)+' prefix(es)</div></div>'+
+    '<div class="card kpi h"><div class="kl">Total Recoverable Qty</div><div class="kv">'+inr(s.total_recoverable_qty||0)+'</div><div class="kf">Feeds floor-wise binner pools</div></div>';
+
+  var prefs=um.unconfigured_prefixes||[];
+  $('umPrefCnt').textContent=prefs.length+' prefixes';
+  var flOptsHtml=FM.map(function(f){return '<option value="'+esc(f.floor)+'">'+esc(f.floor)+'</option>'}).join('')+'<option value="NOBIN">+ New Floor (NOBIN)</option>';
+  $('umPrefBody').innerHTML=prefs.length?prefs.map(function(p,i){
+    return '<tr><td class="l"><span class="pill ga">'+esc(p.prefix)+'</span></td><td><b>'+inr(p.qty)+'</b></td><td>'+inr(p.parts_count)+'</td><td class="l" style="color:var(--mute)">'+esc(p.sample_bins)+'</td><td class="l"><select class="in-sm" id="ump-fl-'+i+'">'+flOptsHtml+'</select></td><td><button class="btn p sm" data-pf="'+esc(p.prefix)+'" data-i="'+i+'">Map &amp; Save</button></td></tr>';
+  }).join(''):'<tr><td colspan="6" class="empty">✅ All bin prefixes are mapped in Floor Master!</td></tr>';
+
+  renderUmPartsTable();
+}
+function renderUmPartsTable(){
+  var all=(D&&D.unmapped&&D.unmapped.unmapped_parts)||[];
+  var q=($('umSearch').value||'').toLowerCase(),iss=$('umIssue').value,lim=+$('umLimit').value;
+  var rows=all.filter(function(r){return (!q||r.part_no.toLowerCase().indexOf(q)>-1)&&(!iss||r.issue===iss)});
+  if(lim>0)rows=rows.slice(0,lim);
+  $('umPartCnt').textContent='Showing '+inr(rows.length)+' of '+inr(all.length)+' parts';
+  $('umPartBody').innerHTML=rows.length?rows.map(function(r){
+    return '<tr><td class="l"><b>'+esc(r.part_no)+'</b></td><td class="l"><span class="pill '+(r.issue.indexOf('Blank')>-1?'ga':'no')+'">'+esc(r.issue)+'</span></td><td>'+inr(r.bill_count)+'</td><td><b>'+inr(r.qty)+'</b></td><td class="l"><input class="in-sm um-bin-in" data-pn="'+esc(r.part_no)+'" placeholder="e.g. B-12, F-04" style="width:140px;text-transform:uppercase"></td></tr>';
+  }).join(''):'<tr><td colspan="5" class="empty">🎉 Zero unmapped parts!</td></tr>';
+}
+$('umPrefBody').onclick=function(e){
+  var b=e.target.closest('button[data-pf]');if(!b)return;
+  var pref=b.getAttribute('data-pf'),fl=$('ump-fl-'+b.getAttribute('data-i')).value;
+  reqJson('/api/unmapped/prefix',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prefix:pref,floor:fl})})
+    .then(function(){toast('Mapped '+pref+' → '+fl);return load()}).catch(fail);
+};
+$('umSearch').oninput=renderUmPartsTable;$('umIssue').onchange=renderUmPartsTable;$('umLimit').onchange=renderUmPartsTable;
+$('btnUmXls').onclick=function(){downloadExport('unmapped')};
+$('btnUmSave').onclick=function(){
+  var items=[].map.call(document.querySelectorAll('.um-bin-in'),function(inp){return{part_no:inp.getAttribute('data-pn'),bin_location:inp.value.trim().toUpperCase()}}).filter(function(x){return x.bin_location});
+  if(!items.length){toast('Enter at least one bin location first','warning');return}
+  Swal.fire({title:'Saving '+items.length+' bin(s)…',allowOutsideClick:false,didOpen:function(){Swal.showLoading()}});
+  reqJson('/api/unmapped/bins',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(items)})
+    .then(function(r){Swal.close();toast('Updated '+r.updated+', inserted '+r.inserted+' part(s)!');return load(true)}).catch(function(e){Swal.close();fail(e)});
+};
+$('btnUmBulk').onclick=function(){
+  var f=$('umBulkFile').files[0];if(!f){toast('Choose a CSV/Excel file first','warning');return}
+  var fdObj=new FormData();fdObj.append('file',f);
+  $('umBulkStatus').textContent='Uploading & applying '+f.name+'…';
+  reqJson('/api/unmapped/upload',{method:'POST',body:fdObj})
+    .then(function(r){$('umBulkStatus').textContent='Applied! Updated '+r.updated+', inserted '+r.inserted+'.';toast('Bulk bin fixes applied!');$('umBulkFile').value='';return load(true)})
+    .catch(function(e){$('umBulkStatus').textContent='Error: '+e.message;fail(e)});
+};
+
+/* ---- Admin Console ---- */
+function renderFM(){
+  var h=$('floorMasterList');
+  h.innerHTML=FM.map(function(f,i){
+    return '<div class="fr"><b style="width:20px;color:var(--navy)">'+(i+1)+'.</b><input class="fm-fl" value="'+esc(f.floor)+'" style="flex:1.2" placeholder="Floor name"><input class="fm-pr" value="'+esc(f.prefix)+'" style="width:68px;text-align:center" placeholder="B"><input class="fm-no" value="'+esc(f.notes||'')+'" style="flex:1" placeholder="Notes"><button class="btn g" data-rmfm="'+i+'" style="color:var(--red)">✕</button></div>';
+  }).join('')||'<div class="empty">No floors</div>';
+}
+function readFM(){return [].map.call(document.querySelectorAll('#floorMasterList .fr'),function(r){return{floor:r.querySelector('.fm-fl').value.trim(),prefix:r.querySelector('.fm-pr').value.trim().toUpperCase(),notes:r.querySelector('.fm-no').value.trim()}})}
+$('floorMasterList').onclick=function(e){var b=e.target.closest('button[data-rmfm]');if(b){FM=readFM();FM.splice(+b.getAttribute('data-rmfm'),1);renderFM()}};
+$('btnAFM').onclick=function(){FM=readFM();FM.push({floor:'',prefix:'',notes:''});renderFM()};
+$('btnSFM').onclick=function(){
+  reqJson('/api/floor-master',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(readFM().filter(function(r){return r.floor&&r.prefix}))})
+    .then(function(){toast('Floor Master saved & synced!');return load()}).catch(fail);
+};
+
+function flOpts(sel){return '<option value="">-- Floor --</option>'+FM.map(function(f){return '<option value="'+esc(f.floor)+'"'+(f.floor===sel?' selected':'')+'>'+esc(f.floor)+'</option>'}).join('')}
+function fsRow(r){return '<tr><td class="l"><select class="fc-fl in-sm" style="width:150px">'+flOpts(r.floor)+'</select></td><td><input class="fc-rt in-sm" type="number" step="0.01" value="'+esc(r.rate)+'" style="width:72px;text-align:right"></td><td><input class="fc-mq in-sm" type="number" value="'+esc(r.min_qty)+'" style="width:72px;text-align:right"></td><td><input class="fc-pc in-sm" type="number" step="0.5" value="'+esc(r.share_pct)+'" style="width:68px;text-align:right"></td><td class="l"><input class="fc-no in-sm" value="'+esc(r.notes||'')+'" style="width:130px"></td><td><button class="btn g" onclick="this.closest(\'tr\').remove()" style="color:var(--red)">✕</button></td></tr>'}
+function renderFS(){$('floorCfgBody').innerHTML=FS.map(fsRow).join('')}
+$('btnAFR').onclick=function(){$('floorCfgBody').insertAdjacentHTML('beforeend',fsRow({floor:'',rate:CFG.FLOOR_RATE||0.25,min_qty:0,share_pct:0,notes:''}))};
+$('btnSFR').onclick=function(){
+  var rows=[].map.call(document.querySelectorAll('#floorCfgBody tr'),function(tr){return{floor:tr.querySelector('.fc-fl').value,rate:+tr.querySelector('.fc-rt').value||0,min_qty:+tr.querySelector('.fc-mq').value||0,share_pct:+tr.querySelector('.fc-pc').value||0,notes:tr.querySelector('.fc-no').value}}).filter(function(r){return r.floor});
+  reqJson('/api/floor-shares',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(rows)})
+    .then(function(){toast('Floor Share % rules saved!');return load()}).catch(fail);
+};
+
+var editIdx=-1;
+function renderBW(){editIdx=-1;drawBW()}
+function drawBW(){
+  $('bwCount').textContent=BW.length+' binners';
+  var h=$('binnerCfgBody');
+  if(!BW.length){h.innerHTML='<tr><td colspan="4" class="empty">No binners assigned</td></tr>';return}
+  h.innerHTML=BW.map(function(b,i){
+    if(i===editIdx)return '<tr><td class="l"><select class="bn-fl in-sm" style="width:150px">'+flOpts(b.floor)+'</select></td><td class="l"><input class="bn-nm in-sm" value="'+esc(b.binner_name)+'" style="width:200px"></td><td class="l"><input class="bn-no in-sm" value="'+esc(b.notes||'')+'" style="width:180px"></td><td><button class="btn p sm" data-a="save">Save</button> <button class="btn sm" data-a="cancel">Cancel</button></td></tr>';
+    return '<tr><td class="l">'+esc(b.floor)+'</td><td class="l"><b>'+esc(b.binner_name)+'</b></td><td class="l" style="color:var(--mute)">'+esc(b.notes||'')+'</td><td><button class="btn sm" data-a="edit" data-i="'+i+'">Edit</button> <button class="btn d sm" data-a="del" data-i="'+i+'">Delete</button></td></tr>';
+  }).join('');
+}
+$('binnerCfgBody').onclick=function(e){
+  var b=e.target.closest('button[data-a]');if(!b)return;
+  var a=b.getAttribute('data-a'),i=+b.getAttribute('data-i');
+  if(a==='cancel'){editIdx=-1;BW=BW.filter(function(x){return x.id||x.binner_name});drawBW();return}
+  if(a==='edit'){editIdx=i;drawBW();return}
+  if(a==='save'){
+    var tr=b.closest('tr'),item={id:BW[editIdx].id||null,floor:tr.querySelector('.bn-fl').value,binner_name:tr.querySelector('.bn-nm').value.trim(),notes:tr.querySelector('.bn-no').value.trim()};
+    if(!item.floor||!item.binner_name){toast('Enter floor & name','warning');return}
+    reqJson('/api/binners',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(item)})
+      .then(function(){toast('Binner saved!');return load()}).catch(fail);
+    return;
+  }
+  Swal.fire({title:'Delete '+BW[i].binner_name+'?',text:BW[i].floor,icon:'warning',showCancelButton:true,confirmButtonColor:'#ed1c24'}).then(function(res){
+    if(res.isConfirmed)reqJson('/api/binners/'+BW[i].id,{method:'DELETE'}).then(function(){toast('Deleted binner');return load()}).catch(fail);
+  });
+};
+$('btnABR').onclick=function(){if(!FM.length){toast('Add floors first','warning');return}BW.unshift({id:null,floor:FM[0].floor,binner_name:'',notes:''});editIdx=0;drawBW()};
+
+/* ---- Policy Drawer + Live What-If Preview ---- */
+var FIELDS=[['PICKER_MIN_QTY','Picker: min billed/day','number'],['PICKER_MIN_RATIO','Picker/Floor: min FF% (0.85=85%)','number'],['PICKER_RATE','Picker: ₹ / unit','number'],['CHECKER_HELPER_MIN_QTY','Checker/Helper: min billed/day','number'],['POOL_RATE','Checker+Helper pool ₹ / unit','number'],['CHECKER_SHARE','Checker share (0–1)','number'],['HELPER_SHARE','Helper share (0–1)','number'],['FLOOR_RATE','Floor pool rate ₹ / WMS billed','number'],['DATE_BASIS','Working date basis','select:Ticket Entry,Billing'],['MONTHLY_GATE','Apply monthly gate to pickers','bool'],['PICKER_MONTHLY_MIN','Monthly gate: min billed','number'],['EXCLUDE_NAMES','Exclude names (comma list)','text']];
+function updateWhatIf(){
+  if(!D)return;
+  var curTot=D.kpis.total_pool||0;
+  var pRate=+$('f_PICKER_RATE').value||0,chRate=+$('f_POOL_RATE').value||0;
+  var cSh=+$('f_CHECKER_SHARE').value||0,hSh=+$('f_HELPER_SHARE').value||0;
+  var oldP=D.cfg.PICKER_RATE||0.15,oldPool=D.cfg.POOL_RATE||0.12;
+  var pScale=oldP>0?pRate/oldP:1,chScale=oldPool>0?chRate/oldPool:1;
+  var est=(D.kpis.picker_pool*pScale)+(D.kpis.checker_pool*chScale*(cSh/(D.cfg.CHECKER_SHARE||0.55)))+(D.kpis.helper_pool*chScale*(hSh/(D.cfg.HELPER_SHARE||0.45)))+D.kpis.binner_pool;
+  var diff=Math.round(est-curTot);
+  $('whatIfVal').textContent='₹'+inr(curTot)+' → ₹'+inr(est)+(diff?' ('+(diff>0?'+':'')+'₹'+inr(diff)+')':'');
+}
+$('btnSet').onclick=function(){
+  $('form').innerHTML=FIELDS.map(function(f){
+    var v=CFG[f[0]];
+    if(f[2]==='bool')return '<div class="chk"><input type="checkbox" id="f_'+f[0]+'" '+(v===true||String(v).toUpperCase()==='TRUE'?'checked':'')+'><label style="margin:0">'+f[1]+'</label></div>';
+    if(f[2].indexOf('select:')===0)return '<label>'+f[1]+'<select id="f_'+f[0]+'">'+f[2].slice(7).split(',').map(function(o){return '<option'+(o===v?' selected':'')+'>'+o+'</option>'}).join('')+'</select></label>';
+    return '<label>'+f[1]+'<input id="f_'+f[0]+'" type="'+f[2]+'" step="any" value="'+esc(v)+'"></label>';
+  }).join('');
+  ['PICKER_RATE','POOL_RATE','CHECKER_SHARE','HELPER_SHARE'].forEach(function(k){$('f_'+k).oninput=updateWhatIf});
+  updateWhatIf();
+  $('dw').classList.add('o');$('ov').classList.add('o');
+};
+$('btnSave').onclick=function(){
+  var out={};FIELDS.forEach(function(f){var e=$('f_'+f[0]);out[f[0]]=f[2]==='bool'?e.checked:(f[2]==='number'?parseFloat(e.value):e.value)});
+  closeOverlays();
+  reqJson('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(out)})
+    .then(function(){toast('Policy saved & recalculated!');return load()}).catch(fail);
+};
+
+/* ---- Uploader ---- */
+function bindUpload(id,tbl,label){
+  $(id).onchange=function(){
+    var f=this.files[0];if(!f)return;
+    var fdObj=new FormData();fdObj.append('file',f);
+    $('up-bar').style.width='35%';$('up-status').textContent='Uploading '+label+' ('+f.name+') in 2,000-row chunks…';
+    reqJson('/api/upload/'+tbl,{method:'POST',body:fdObj})
+      .then(function(r){
+        $('up-bar').style.width='100%';
+        $('up-status').textContent='✅ '+label+' replaced with '+inr(r.inserted)+' rows!'+(r.warnings&&r.warnings.length?' ('+r.warnings.join('; ')+')':'');
+        toast(label+' uploaded ('+inr(r.inserted)+' rows)');
+        return load(true);
+      }).catch(function(e){$('up-bar').style.width='0%';$('up-status').textContent='Error: '+e.message;fail(e)});
+    this.value='';
+  };
+}
+bindUpload('up-wms','raw_data','WMS');
+bindUpload('up-bill','bill_data','Billing');
+bindUpload('up-stf','stock_transfer','Stock Transfer');
+bindUpload('up-stock','stock_data','Stock');
+
+/* ---- Export Helper ---- */
+function downloadExport(sheet){
+  var qs=new URLSearchParams({from_date:$('ff').value,to_date:$('ft').value,month:F.month,role:F.role,floor:F.floor,status:F.status,q:F.name,sheet:sheet||'all'}).toString();
+  toast('Preparing Excel…','info');
+  window.location.href='/api/export?'+qs;
+}
+
+/* ---- Quick Date Presets ---- */
+function fmtIso(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+[].forEach.call(document.querySelectorAll('.pchip'),function(btn){
+  btn.onclick=function(){
+    [].forEach.call(document.querySelectorAll('.pchip'),function(x){x.classList.remove('on')});btn.classList.add('on');
+    var p=btn.getAttribute('data-p'),now=new Date();
+    if(p==='all'){$('ff').value='';$('ft').value=''}
+    else if(p==='today'){var t=fmtIso(now);$('ff').value=t;$('ft').value=t}
+    else if(p==='7d'){var s=new Date(now);s.setDate(now.getDate()-6);$('ff').value=fmtIso(s);$('ft').value=fmtIso(now)}
+    else if(p==='this_m'){var s=new Date(now.getFullYear(),now.getMonth(),1);$('ff').value=fmtIso(s);$('ft').value=fmtIso(now)}
+    else if(p==='last_m'){var s=new Date(now.getFullYear(),now.getMonth()-1,1),e=new Date(now.getFullYear(),now.getMonth(),0);$('ff').value=fmtIso(s);$('ft').value=fmtIso(e)}
+    $('mf').value='';load();
+  };
+});
+
+/* ---- Global Listeners ---- */
+function closeOverlays(){$('dw').classList.remove('o');$('empModal').classList.remove('o');$('sidebar').classList.remove('o');$('ov').classList.remove('o')}
+$('menu').onclick=function(){if(window.innerWidth<=900){$('sidebar').classList.toggle('o');$('ov').classList.toggle('o')}else{$('sidebar').classList.toggle('c')}};
+[].forEach.call(document.querySelectorAll('.sbi'),function(el){el.onclick=function(){switchTab(this.getAttribute('data-t'))}});
+$('btnRef').onclick=function(){load(true)};
+$('btnXls').onclick=function(){downloadExport('all')};
+$('btnClose').onclick=closeOverlays;$('btnCan').onclick=closeOverlays;$('ov').onclick=closeOverlays;
+['mf','fr','fl','fs'].forEach(function(id){$(id).onchange=function(){if(D){readF();views()}}});
+$('fq').oninput=function(){if(D){readF();views()}};
+$('ff').onchange=function(){load()};$('ft').onchange=function(){load()};
+$('btnReset').onclick=function(){['ff','ft','mf','fr','fl','fs','fq'].forEach(function(i){$(i).value=''});[].forEach.call(document.querySelectorAll('.pchip'),function(x){x.classList.toggle('on',x.getAttribute('data-p')==='all')});load()};
+document.addEventListener('keydown',function(e){if(e.key==='Escape')closeOverlays()});
+
+window.addEventListener('load',function(){load(false)});
+})();
+</script>
+</body>
+</html>

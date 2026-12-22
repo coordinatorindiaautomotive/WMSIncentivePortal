@@ -1,0 +1,10 @@
+[theme]
+base = "light"
+primaryColor = "#1e40af"
+backgroundColor = "#f1f5f9"
+secondaryBackgroundColor = "#f8fafc"
+textColor = "#0f172a"
+font = "sans serif"
+dataframeHeaderBackgroundColor = "#eff6ff"
+dataframeHeaderTextColor = "#002b5c"
+dataframeBorderColor = "#bfdbfe"
