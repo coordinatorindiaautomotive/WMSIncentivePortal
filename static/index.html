@@ -604,23 +604,51 @@ var TAB='Overview';
 var NEED={Overview:'month role name status',Summary:'month role name status',Pickers:'month name status floor',Checkers:'month name status floor',Helpers:'month name status floor',Binners:'month name status floor','Floor Wise':'month name floor status',Unmapped:'',Uploader:'',Admin:''};
 var FM=[],FS=[],BW=[],CFG={};
 var WH=(localStorage.getItem('ia_active_wh')||'MAIN').toUpperCase();
-var WH_LIST=[{code:'MAIN',name:'Main Warehouse',location:'',is_active:true,notes:''}];
+var WH_LIST=(function(){
+  try{
+    var s=JSON.parse(localStorage.getItem('ia_wh_list')||'[]');
+    if(Array.isArray(s)&&s.length)return s;
+  }catch(e){}
+  return [{code:'MAIN',name:'Main Warehouse',location:'',is_active:true,notes:''}];
+})();
+function saveWhList(list){
+  if(Array.isArray(list)&&list.length){
+    WH_LIST=list;
+    try{localStorage.setItem('ia_wh_list',JSON.stringify(list))}catch(e){}
+  }
+}
 function curWhObj(){return WH_LIST.find(function(w){return w.code===WH})||{code:WH,name:WH}}
 function curWhLabel(){var w=curWhObj();return w.name+' ('+w.code+')'}
 function whQs(extra){
   var p=new URLSearchParams(Object.assign({warehouse:WH},extra||{}));
   return p.toString();
 }
-function renderWhSelector(){
+function renderWhSelector(persistWh){
   var s=$('whSelect');if(!s)return;
   if(!WH_LIST.length)WH_LIST=[{code:'MAIN',name:'Main Warehouse',location:'',is_active:true,notes:''}];
-  if(!WH_LIST.some(function(w){return w.code===WH}))WH=WH_LIST[0].code;
-  localStorage.setItem('ia_active_wh',WH);
+  if(persistWh!==false&&WH_LIST.some(function(w){return w.code===WH})){
+    localStorage.setItem('ia_active_wh',WH);
+  }
   s.innerHTML=WH_LIST.map(function(w){
     return '<option value="'+esc(w.code)+'"'+(w.code===WH?' selected':'')+'>'+esc(w.name)+' ('+esc(w.code)+')</option>';
   }).join('');
   var ut=$('upWhTitle');if(ut)ut.textContent=curWhLabel();
   var ft=$('fmTitle');if(ft)ft.textContent='1. Floor Master — '+curWhObj().name;
+}
+function syncWarehouses(){
+  return fetch('/api/warehouses?force=true',{cache:'no-store'}).then(function(r){
+    return r.ok?r.json():null;
+  }).then(function(res){
+    if(res&&Array.isArray(res.warehouses)&&res.warehouses.length){
+      saveWhList(res.warehouses);
+      if(!WH_LIST.some(function(w){return w.code===WH})){
+        WH=WH_LIST[0].code;
+        localStorage.setItem('ia_active_wh',WH);
+      }
+      renderWhSelector(true);
+      renderWhAdmin();
+    }
+  }).catch(function(){});
 }
 function renderWhAdmin(){
   var h=$('whCfgBody');if(!h)return;
@@ -676,7 +704,8 @@ function openWhDialog(existing){
         method:'PUT',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({name:val.name,location:val.location,notes:val.notes,is_active:true})
       }).then(function(r){
-        WH_LIST=r.warehouses||WH_LIST;renderWhSelector();renderWhAdmin();
+        saveWhList(r.warehouses||WH_LIST);_clearLocalSnap(existing.code);
+        renderWhSelector(true);renderWhAdmin();
         toast('Warehouse updated!');return load(false);
       }).catch(fail);
     }else{
@@ -684,10 +713,10 @@ function openWhDialog(existing){
         method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify(val)
       }).then(function(r){
-        WH_LIST=r.warehouses||WH_LIST;
+        saveWhList(r.warehouses||WH_LIST);
         WH=(r.warehouse&&r.warehouse.code)||val.code;
         localStorage.setItem('ia_active_wh',WH);
-        renderWhSelector();renderWhAdmin();
+        renderWhSelector(true);renderWhAdmin();
         toast('Created '+val.name+'! Switching to Uploader…');
         switchTab('Uploader');
         return load(false);
@@ -724,11 +753,14 @@ function _clearLocalSnap(wh){
   try{localStorage.removeItem(_snapKey(wh))}catch(e){}
 }
 function _applyPayload(d,cacheLabel,elapsedOverride){
+  var isLocal=(cacheLabel==='LOCAL');
   D=d;
-  if(Array.isArray(d.warehouses)&&d.warehouses.length)WH_LIST=d.warehouses;
-  if(d.warehouse){WH=d.warehouse;localStorage.setItem('ia_active_wh',WH)}
+  if(!isLocal){
+    if(Array.isArray(d.warehouses)&&d.warehouses.length)saveWhList(d.warehouses);
+    if(d.warehouse){WH=d.warehouse;localStorage.setItem('ia_active_wh',WH)}
+  }
   CFG=d.cfg||{};FM=JSON.parse(JSON.stringify(d.floorMaster||[]));FS=JSON.parse(JSON.stringify(d.floorShares||[]));BW=JSON.parse(JSON.stringify(d.binnerWorkforce||[]));
-  renderWhSelector();
+  renderWhSelector(!isLocal);
   rend(cacheLabel,elapsedOverride);
 }
 
@@ -759,7 +791,7 @@ function load(force){
   var qs=whQs({from_date:$('ff').value,to_date:$('ft').value});
   var url=force?'/api/refresh?'+qs:'/api/data?'+qs;
   var tStart=performance.now();
-  return fetch(url,{method:force?'POST':'GET'}).then(function(r){
+  return fetch(url,{method:force?'POST':'GET',cache:'no-store'}).then(function(r){
     if(!r.ok)return r.json().catch(function(){return{detail:r.statusText}}).then(function(j){throw new Error(j.detail||'Request failed')});
     var xCache=r.headers.get('X-Cache')||'LIVE';
     return r.json().then(function(d){return {d:d,xCache:xCache}});
@@ -1330,11 +1362,12 @@ $('whCfgBody').onclick=function(e){
   }).then(function(res){
     if(!res.isConfirmed)return;
     reqJson('/api/warehouses/'+encodeURIComponent(w.code),{method:'DELETE'}).then(function(r){
-      WH_LIST=r.warehouses||[];
+      saveWhList(r.warehouses||[]);
+      _clearLocalSnap(w.code);
       if(WH===w.code&&WH_LIST.length)WH=WH_LIST[0].code;
       localStorage.setItem('ia_active_wh',WH);
       toast('Deleted warehouse '+w.code);
-      renderWhSelector();return load(false);
+      renderWhSelector(true);return load(false);
     }).catch(fail);
   });
 };
@@ -1547,7 +1580,7 @@ $('ff').onchange=function(){load()};$('ft').onchange=function(){load()};
 $('btnReset').onclick=function(){['ff','ft','mf','fr','fl','fs','fq'].forEach(function(i){$(i).value=''});[].forEach.call(document.querySelectorAll('.pchip'),function(x){x.classList.toggle('on',x.getAttribute('data-p')==='all')});load()};
 document.addEventListener('keydown',function(e){if(e.key==='Escape')closeOverlays()});
 
-window.addEventListener('load',function(){load(false)});
+window.addEventListener('load',function(){renderWhSelector(false);syncWarehouses();load(false)});
 })();
 </script>
 </body>

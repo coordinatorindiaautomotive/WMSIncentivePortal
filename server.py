@@ -66,7 +66,7 @@ _WH_CACHES: Dict[str, Dict[str, Any]] = {}
 FACTS_TTL = 1800.0   # 30 minutes
 MASTER_TTL = 300.0   # 5 minutes (all admin/config edits invalidate immediately)
 COUNTS_TTL = 120.0   # 2 minutes
-WH_LIST_TTL = 300.0  # 5 minutes
+WH_LIST_TTL = 5.0    # 5 seconds (fresh across Vercel serverless instances!)
 
 
 def _get_wh_bucket(wh: str) -> Dict[str, Any]:
@@ -95,6 +95,9 @@ def _invalidate_wh_list() -> None:
     with _CACHE_LOCK:
         _WH_LIST_CACHE["rows"] = None
         _WH_LIST_CACHE["ts"] = 0.0
+        for c in _WH_CACHES.values():
+            c["bytes_cache"] = {}
+            c["snap_ts"] = 0.0
 
 
 def _invalidate_all(warehouse_code: Optional[str] = None, drop_snapshot: bool = True) -> None:
@@ -157,7 +160,7 @@ def _json_bytes_response(
         "X-Cache": cache_status,
         "X-Load-Ms": str(elapsed_ms),
         "Server-Timing": f"app;dur={elapsed_ms}",
-        "Cache-Control": "private, max-age=10",
+        "Cache-Control": "private, no-store",
     }
     if "gzip" in accept_enc:
         headers["Content-Encoding"] = "gzip"
@@ -695,7 +698,10 @@ def api_health():
 @app.get("/api/warehouses")
 def api_list_warehouses(force: bool = Query(default=False)):
     try:
-        return {"warehouses": _get_warehouses(force=force)}
+        return JSONResponse(
+            {"warehouses": _get_warehouses(force=force)},
+            headers={"Cache-Control": "no-store"},
+        )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
