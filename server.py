@@ -320,6 +320,306 @@ def _get_counts(warehouse_code: str = db.DEFAULT_WAREHOUSE) -> Dict[str, int]:
     return counts
 
 
+ALL_WH_CODE = "ALL"
+
+
+def _is_all_wh(code: Optional[str]) -> bool:
+    return str(code or "").strip().upper() == ALL_WH_CODE
+
+
+def _require_specific_wh(code: Optional[str]) -> str:
+    if _is_all_wh(code):
+        raise HTTPException(
+            status_code=400,
+            detail="Please select a specific warehouse (cannot modify data in ALL cumulative view).",
+        )
+    return db.norm_warehouse_code(code)
+
+
+def _compute_all_warehouses_payload(
+    from_date: str = "",
+    to_date: str = "",
+    force: bool = False,
+) -> Tuple[Dict[str, Any], bytes, bytes, str, int]:
+    """
+    Compute cumulative executive view across ALL registered warehouses in parallel.
+    Each warehouse is calculated with its own rules/floors/binners, then merged accurately.
+    """
+    t0 = time.perf_counter()
+    warehouses = _get_warehouses(force=force)
+    active_whs = [w for w in warehouses if w.get("is_active", True) is not False] or warehouses
+    if not active_whs:
+        active_whs = [{"code": db.DEFAULT_WAREHOUSE, "name": "Main Warehouse", "location": "", "is_active": True, "notes": ""}]
+
+    # Fetch/compute each warehouse in parallel (uses each warehouse's L1/L2 cache!)
+    wh_payloads: List[Tuple[Dict[str, Any], Dict[str, Any], str]] = []
+    with ThreadPoolExecutor(max_workers=min(8, len(active_whs))) as pool:
+        futs = {
+            pool.submit(_compute_payload_fast, w["code"], from_date, to_date, force): w
+            for w in active_whs
+        }
+        ordered_map: Dict[str, Tuple[Dict[str, Any], Dict[str, Any], str]] = {}
+        for fut, w in futs.items():
+            p, _rb, _gb, st, _ms = fut.result()
+            ordered_map[w["code"]] = (w, p, st)
+        for w in active_whs:
+            wh_payloads.append(ordered_map[w["code"]])
+
+    # Aggregate daily totals by date
+    dt_map: Dict[str, Dict[str, Any]] = {}
+    monthly_rows: List[Dict[str, Any]] = []
+    daily_rows: List[Dict[str, Any]] = []
+    near_miss: List[Dict[str, Any]] = []
+    day_floor_status: List[Dict[str, Any]] = []
+    floor_pool_summary: List[Dict[str, Any]] = []
+    binner_split_summary: List[Dict[str, Any]] = []
+    floor_master_all: List[Dict[str, Any]] = []
+    floor_shares_all: List[Dict[str, Any]] = []
+    binner_wf_all: List[Dict[str, Any]] = []
+    warehouse_breakdown: List[Dict[str, Any]] = []
+
+    um_parts: List[Dict[str, Any]] = []
+    um_prefixes: List[Dict[str, Any]] = []
+    um_summary = {
+        "unmapped_qty": 0,
+        "unmapped_parts_count": 0,
+        "unconfigured_qty": 0,
+        "unconfigured_prefixes_count": 0,
+        "total_recoverable_qty": 0,
+    }
+    lookup_stats = {
+        "total_wms_bills": 0,
+        "matched_bills": 0,
+        "unmatched_bills": 0,
+        "stock_keys_loaded": 0,
+        "unmapped_qty": 0,
+        "unmapped_parts_count": 0,
+        "other_floor_qty": {},
+    }
+    counts = {"raw_data": 0, "bill_data": 0, "stock_transfer": 0, "stock_data": 0}
+    pools = {"Picker": 0, "Checker": 0, "Helper": 0, "Binner": 0}
+    role_names: Dict[str, set] = {"Picker": set(), "Checker": set(), "Helper": set(), "Binner": set()}
+    months_set = set()
+    floors_set = set()
+    any_data = False
+    base_cfg = None
+    dq_sum = {
+        "raw_rows": 0,
+        "blank_skipped": 0,
+        "dup_removed": 0,
+        "bad_date": 0,
+        "out_of_range": 0,
+        "missing_cols": [],
+        "cancelled": 0,
+        "assigned": 0,
+    }
+
+    for w, p, _st in wh_payloads:
+        wc = w["code"]
+        wn = w["name"]
+        if base_cfg is None:
+            base_cfg = p.get("cfg", {})
+        if not p.get("empty"):
+            any_data = True
+
+        pk = p.get("kpis", {})
+        pools["Picker"] += int(pk.get("picker_pool", 0) or 0)
+        pools["Checker"] += int(pk.get("checker_pool", 0) or 0)
+        pools["Helper"] += int(pk.get("helper_pool", 0) or 0)
+        pools["Binner"] += int(pk.get("binner_pool", 0) or 0)
+
+        warehouse_breakdown.append({
+            "code": wc,
+            "name": wn,
+            "location": w.get("location", ""),
+            "empty": bool(p.get("empty")),
+            "working_days": int(pk.get("working_days", 0) or 0),
+            "wms_pick": pk.get("wms_pick", 0) or 0,
+            "wms_billed": pk.get("wms_billed", 0) or 0,
+            "ff_ratio": pk.get("ff_ratio", 0.0) or 0.0,
+            "total_pool": int(pk.get("total_pool", 0) or 0),
+            "picker_pool": int(pk.get("picker_pool", 0) or 0),
+            "checker_pool": int(pk.get("checker_pool", 0) or 0),
+            "helper_pool": int(pk.get("helper_pool", 0) or 0),
+            "binner_pool": int(pk.get("binner_pool", 0) or 0),
+            "role_counts": pk.get("role_counts", {}),
+        })
+
+        for d in p.get("dailyTotals", []):
+            dk = d["date"]
+            months_set.add(d.get("month") or dk[:7])
+            acc = dt_map.get(dk)
+            if acc is None:
+                acc = {"date": dk, "month": d.get("month") or dk[:7], "wms_pick": 0, "wms_billed": 0, "orders": 0}
+                dt_map[dk] = acc
+            acc["wms_pick"] += d.get("wms_pick", 0) or 0
+            acc["wms_billed"] += d.get("wms_billed", 0) or 0
+            acc["orders"] += d.get("orders", 0) or 0
+
+        for r in p.get("monthlyRows", []):
+            rc = dict(r)
+            rc["warehouse"] = wc
+            rc["warehouse_name"] = wn
+            # Tag floor so Floor filter & modal stay warehouse-accurate
+            if rc.get("floor"):
+                rc["floor"] = f"{rc['floor']} ({wc})"
+            monthly_rows.append(rc)
+            if rc.get("role") in role_names and rc.get("name"):
+                role_names[rc["role"]].add(f"{rc['name']}||{wc}")
+            if rc.get("month"):
+                months_set.add(rc["month"])
+
+        for r in p.get("dailyRows", []):
+            rc = dict(r)
+            rc["warehouse"] = wc
+            if rc.get("floor"):
+                rc["floor"] = f"{rc['floor']} ({wc})"
+            daily_rows.append(rc)
+
+        for r in p.get("nearMiss", []):
+            rc = dict(r)
+            rc["warehouse"] = wc
+            if rc.get("floor"):
+                rc["floor"] = f"{rc['floor']} ({wc})"
+            near_miss.append(rc)
+
+        for r in p.get("dayFloorStatus", []):
+            rc = dict(r)
+            rc["warehouse"] = wc
+            rc["floor"] = f"{rc.get('floor', '')} ({wc})"
+            floors_set.add(rc["floor"])
+            day_floor_status.append(rc)
+
+        for r in p.get("floorPoolSummary", []):
+            rc = dict(r)
+            rc["warehouse"] = wc
+            rc["floor"] = f"{rc.get('floor', '')} ({wc})"
+            floors_set.add(rc["floor"])
+            floor_pool_summary.append(rc)
+
+        for r in p.get("binnerSplitSummary", []):
+            rc = dict(r)
+            rc["warehouse"] = wc
+            rc["floor"] = f"{rc.get('floor', '')} ({wc})"
+            binner_split_summary.append(rc)
+
+        for fm in p.get("floorMaster", []):
+            fmc = dict(fm)
+            fmc["floor"] = f"{fmc.get('floor', '')} ({wc})"
+            floor_master_all.append(fmc)
+
+        for fs in p.get("floorShares", []):
+            fsc = dict(fs)
+            fsc["floor"] = f"{fsc.get('floor', '')} ({wc})"
+            floor_shares_all.append(fsc)
+
+        for bw in p.get("binnerWorkforce", []):
+            bwc = dict(bw)
+            bwc["floor"] = f"{bwc.get('floor', '')} ({wc})"
+            binner_wf_all.append(bwc)
+
+        pc = p.get("counts", {})
+        for k in counts:
+            counts[k] += int(pc.get(k, 0) or 0)
+
+        pdq = p.get("dq", {})
+        for k in ("raw_rows", "blank_skipped", "dup_removed", "bad_date", "out_of_range", "cancelled", "assigned"):
+            dq_sum[k] += int(pdq.get(k, 0) or 0)
+
+        pls = p.get("lookupStats", {})
+        for k in ("total_wms_bills", "matched_bills", "unmatched_bills", "stock_keys_loaded", "unmapped_qty", "unmapped_parts_count"):
+            lookup_stats[k] += int(pls.get(k, 0) or 0)
+        for ok, ov in (pls.get("other_floor_qty") or {}).items():
+            key = f"{ok} ({wc})"
+            lookup_stats["other_floor_qty"][key] = lookup_stats["other_floor_qty"].get(key, 0) + ov
+
+        pum = p.get("unmapped") or {}
+        pus = pum.get("summary") or {}
+        for k in um_summary:
+            um_summary[k] += int(pus.get(k, 0) or 0)
+        for pt in pum.get("unmapped_parts") or []:
+            ptc = dict(pt)
+            ptc["part_no"] = f"{pt.get('part_no', '')} [{wc}]"
+            um_parts.append(ptc)
+        for pf in pum.get("unconfigured_prefixes") or []:
+            pfc = dict(pf)
+            pfc["prefix"] = f"{pf.get('prefix', '')} [{wc}]"
+            um_prefixes.append(pfc)
+
+    daily_totals = sorted(dt_map.values(), key=lambda x: x["date"])
+    total_pick = sum(d["wms_pick"] for d in daily_totals)
+    total_billed = sum(d["wms_billed"] for d in daily_totals)
+    for d in daily_totals:
+        d["ff_ratio"] = (d["wms_billed"] / d["wms_pick"]) if d["wms_pick"] > 0 else 0.0
+
+    # Recompute floor billing_share_pct across ALL warehouses
+    tot_fb_all = sum(r.get("billed_qty", 0) or 0 for r in floor_pool_summary)
+    for r in floor_pool_summary:
+        r["billing_share_pct"] = round(((r.get("billed_qty", 0) or 0) / tot_fb_all) * 100.0, 1) if tot_fb_all > 0 else 0.0
+    floor_pool_summary.sort(key=lambda x: (-(x.get("billed_qty", 0) or 0), -(x.get("pool_inr", 0) or 0)))
+
+    near_miss.sort(key=lambda x: -(x.get("billed", 0) or 0))
+    near_miss = near_miss[:40]
+    um_parts.sort(key=lambda x: -(x.get("qty", 0) or 0))
+    um_prefixes.sort(key=lambda x: -(x.get("qty", 0) or 0))
+
+    dates = [d["date"] for d in daily_totals]
+    elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
+
+    # Determine cache badge
+    statuses = [st for _w, _p, st in wh_payloads]
+    if all(s == "HIT-MEM" for s in statuses):
+        cache_status = "HIT-MEM"
+    elif all(s in ("HIT-MEM", "HIT-SNAP") for s in statuses):
+        cache_status = "HIT-SNAP"
+    else:
+        cache_status = "MISS-COMPUTE"
+
+    payload = {
+        "warehouse": ALL_WH_CODE,
+        "warehouses": warehouses,
+        "warehouseBreakdown": warehouse_breakdown,
+        "empty": not any_data,
+        "loadMs": elapsed_ms,
+        "dateRange": {"from": dates[0] if dates else "", "to": dates[-1] if dates else ""},
+        "cfg": base_cfg or {},
+        "dq": dq_sum,
+        "kpis": {
+            "total_pool": sum(pools.values()),
+            "picker_pool": pools["Picker"],
+            "checker_pool": pools["Checker"],
+            "helper_pool": pools["Helper"],
+            "binner_pool": pools["Binner"],
+            "wms_pick": total_pick,
+            "wms_billed": total_billed,
+            "ff_ratio": (total_billed / total_pick) if total_pick > 0 else 0.0,
+            "working_days": len(daily_totals),
+            "role_counts": {k: len(v) for k, v in role_names.items()},
+        },
+        "dailyTotals": daily_totals,
+        "monthlyRows": monthly_rows,
+        "dailyRows": daily_rows,
+        "nearMiss": near_miss,
+        "dayFloorStatus": day_floor_status,
+        "floorPoolSummary": floor_pool_summary,
+        "binnerSplitSummary": binner_split_summary,
+        "lookupStats": lookup_stats,
+        "unmapped": {
+            "unmapped_parts": um_parts[:500],
+            "unconfigured_prefixes": um_prefixes,
+            "summary": um_summary,
+        },
+        "availableMonths": sorted(months_set),
+        "availableFloors": sorted(floors_set),
+        "counts": counts,
+        "floorMaster": floor_master_all,
+        "floorShares": floor_shares_all,
+        "binnerWorkforce": binner_wf_all,
+    }
+    raw_b, gz_b = _build_bytes_entry(payload)
+    return payload, raw_b, gz_b, cache_status, elapsed_ms
+
+
 def _compute_payload_fast(
     warehouse_code: str = db.DEFAULT_WAREHOUSE,
     from_date: str = "",
@@ -327,11 +627,13 @@ def _compute_payload_fast(
     force: bool = False,
 ) -> Tuple[Dict[str, Any], bytes, bytes, str, int]:
     """
-    3-tier ultra-fast payload loader:
+    3-tier ultra-fast payload loader (also supports warehouse='ALL' cumulative view):
       L1: In-memory pre-compressed bytes cache (~0.5 ms)
       L2: Supabase portal_cache snapshot (~200 ms cold start even on Vercel!)
       L3: Full parallel fetch (warehouses + 4 facts + 4 master concurrently, ~1.8 s)
     """
+    if _is_all_wh(warehouse_code):
+        return _compute_all_warehouses_payload(from_date=from_date, to_date=to_date, force=force)
     t0 = time.perf_counter()
     wh = db.norm_warehouse_code(warehouse_code)
     is_full = (not from_date and not to_date)
@@ -783,12 +1085,17 @@ def api_refresh(
     from_date: str = Query(default=""),
     to_date: str = Query(default=""),
 ):
-    wh = db.norm_warehouse_code(warehouse)
-    _invalidate_all(wh, drop_snapshot=True)
-    _invalidate_wh_list()
+    if _is_all_wh(warehouse):
+        _invalidate_all(drop_snapshot=True)
+        _invalidate_wh_list()
+        wh_arg = ALL_WH_CODE
+    else:
+        wh_arg = db.norm_warehouse_code(warehouse)
+        _invalidate_all(wh_arg, drop_snapshot=True)
+        _invalidate_wh_list()
     try:
         _payload, raw_b, gz_b, cache_status, elapsed_ms = _compute_payload_fast(
-            warehouse_code=wh,
+            warehouse_code=wh_arg,
             from_date=from_date,
             to_date=to_date,
             force=True,
@@ -815,10 +1122,10 @@ def api_export(
     sheet: str = Query(default="all"),
 ):
     try:
-        wh = db.norm_warehouse_code(warehouse)
+        wh = ALL_WH_CODE if _is_all_wh(warehouse) else db.norm_warehouse_code(warehouse)
         payload = _compute_payload(warehouse_code=wh, from_date=from_date, to_date=to_date)
         flt = _apply_api_filters(payload, month=month, role=role, floor=floor, status=status, q=q)
-        wh_name = next((w["name"] for w in payload.get("warehouses", []) if w["code"] == wh), wh)
+        wh_name = "All Warehouses" if wh == ALL_WH_CODE else next((w["name"] for w in payload.get("warehouses", []) if w["code"] == wh), wh)
 
         if month:
             p_label = f"{wh_name} • Month {month}"
@@ -934,8 +1241,8 @@ def api_save_config(
     updates: Dict[str, Any],
     warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
 ):
+    wh = _require_specific_wh(warehouse)
     try:
-        wh = db.norm_warehouse_code(warehouse)
         db.save_config(updates, warehouse_code=wh)
         _invalidate_master(wh)
         return {"ok": True}
@@ -948,8 +1255,8 @@ def api_save_floor_master(
     rows: List[Dict[str, Any]],
     warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
 ):
+    wh = _require_specific_wh(warehouse)
     try:
-        wh = db.norm_warehouse_code(warehouse)
         synced = db.save_floor_master_bulk(rows, warehouse_code=wh)
         _invalidate_master(wh)
         return {"ok": True, "synced": synced}
@@ -962,8 +1269,8 @@ def api_save_floor_shares(
     rows: List[Dict[str, Any]],
     warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
 ):
+    wh = _require_specific_wh(warehouse)
     try:
-        wh = db.norm_warehouse_code(warehouse)
         db.save_floor_config_bulk(rows, warehouse_code=wh)
         _invalidate_master(wh)
         return {"ok": True}
@@ -976,8 +1283,8 @@ def api_upsert_binner(
     item: BinnerItem,
     warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
 ):
+    wh = _require_specific_wh(warehouse)
     try:
-        wh = db.norm_warehouse_code(warehouse)
         db.upsert_binner_workforce(
             floor=item.floor,
             binner_name=item.binner_name,
@@ -996,8 +1303,8 @@ def api_delete_binner(
     row_id: int,
     warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
 ):
+    wh = _require_specific_wh(warehouse)
     try:
-        wh = db.norm_warehouse_code(warehouse)
         db.delete_binner_workforce(int(row_id), warehouse_code=wh)
         _invalidate_master(wh)
         return {"ok": True}
@@ -1014,8 +1321,8 @@ def api_map_prefix(
     req: PrefixMapReq,
     warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
 ):
+    wh = _require_specific_wh(warehouse)
     try:
-        wh = db.norm_warehouse_code(warehouse)
         synced = db.assign_prefix_to_floor(req.prefix, req.floor, warehouse_code=wh)
         _invalidate_master(wh)
         return {"ok": True, "synced": synced}
@@ -1028,8 +1335,8 @@ def api_fix_bins(
     items: List[BinFixItem],
     warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
 ):
+    wh = _require_specific_wh(warehouse)
     try:
-        wh = db.norm_warehouse_code(warehouse)
         upd, ins = db.upsert_stock_bins_bulk([i.model_dump() for i in items], warehouse_code=wh)
         _invalidate_all(wh)
         return {"ok": True, "updated": upd, "inserted": ins}
@@ -1042,8 +1349,8 @@ async def api_upload_bin_fixes(
     file: UploadFile = File(...),
     warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
 ):
+    wh = _require_specific_wh(warehouse)
     try:
-        wh = db.norm_warehouse_code(warehouse)
         content = await file.read()
 
         class _MemFile:
@@ -1121,8 +1428,8 @@ def api_upload_chunk(
     """
     if table_name not in ("raw_data", "bill_data", "stock_transfer", "stock_data"):
         raise HTTPException(status_code=400, detail=f"Invalid table name: {table_name}")
+    wh = _require_specific_wh(req.warehouse or warehouse)
     try:
-        wh = db.norm_warehouse_code(req.warehouse or warehouse)
         df = pd.DataFrame(req.rows, columns=req.headers) if req.rows else pd.DataFrame(columns=req.headers)
         records, warnings = _map_df_for_table(table_name, df)
 
@@ -1153,8 +1460,8 @@ async def api_upload_table(
 ):
     if table_name not in ("raw_data", "bill_data", "stock_transfer", "stock_data"):
         raise HTTPException(status_code=400, detail=f"Invalid table name: {table_name}")
+    wh = _require_specific_wh(warehouse)
     try:
-        wh = db.norm_warehouse_code(warehouse)
         content = await file.read()
 
         class _MemFile:

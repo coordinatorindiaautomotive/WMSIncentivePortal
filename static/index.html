@@ -354,6 +354,7 @@ body.busy .ct{opacity:.65;pointer-events:none}
         <div class="alerts" id="alerts"></div>
         <div class="kg" id="kpis"></div>
         <div class="minis" id="mini"></div>
+        <div class="card" id="whCompCard" style="margin-bottom:14px" hidden></div>
         <div class="cg">
           <div class="card c8"><div class="su navy"><span>Throughput &amp; Fill Rate Trend</span><span class="ss">Daily WMS Pick vs Billed Qty</span></div><div class="cb"><canvas id="c1"></canvas></div></div>
           <div class="card c4"><div class="su blue"><span>Payout Allocation</span><span class="ss">By role</span></div><div class="cb"><canvas id="c5"></canvas></div></div>
@@ -617,8 +618,15 @@ function saveWhList(list){
     try{localStorage.setItem('ia_wh_list',JSON.stringify(list))}catch(e){}
   }
 }
-function curWhObj(){return WH_LIST.find(function(w){return w.code===WH})||{code:WH,name:WH}}
-function curWhLabel(){var w=curWhObj();return w.name+' ('+w.code+')'}
+function isAllWh(){return WH==='ALL'}
+function curWhObj(){
+  if(isAllWh())return {code:'ALL',name:'All Warehouses',location:'Cumulative'};
+  return WH_LIST.find(function(w){return w.code===WH})||{code:WH,name:WH};
+}
+function curWhLabel(){
+  if(isAllWh())return 'All Warehouses (Cumulative • '+WH_LIST.length+')';
+  var w=curWhObj();return w.name+' ('+w.code+')';
+}
 function whQs(extra){
   var p=new URLSearchParams(Object.assign({warehouse:WH},extra||{}));
   return p.toString();
@@ -626,14 +634,23 @@ function whQs(extra){
 function renderWhSelector(persistWh){
   var s=$('whSelect');if(!s)return;
   if(!WH_LIST.length)WH_LIST=[{code:'MAIN',name:'Main Warehouse',location:'',is_active:true,notes:''}];
-  if(persistWh!==false&&WH_LIST.some(function(w){return w.code===WH})){
+  if(persistWh!==false&&(isAllWh()||WH_LIST.some(function(w){return w.code===WH}))){
     localStorage.setItem('ia_active_wh',WH);
   }
-  s.innerHTML=WH_LIST.map(function(w){
-    return '<option value="'+esc(w.code)+'"'+(w.code===WH?' selected':'')+'>'+esc(w.name)+' ('+esc(w.code)+')</option>';
-  }).join('');
-  var ut=$('upWhTitle');if(ut)ut.textContent=curWhLabel();
-  var ft=$('fmTitle');if(ft)ft.textContent='1. Floor Master — '+curWhObj().name;
+  s.innerHTML=
+    '<option value="ALL"'+(isAllWh()?' selected':'')+'>🌐 All Warehouses (Cumulative)</option>'+
+    WH_LIST.map(function(w){
+      return '<option value="'+esc(w.code)+'"'+(!isAllWh()&&w.code===WH?' selected':'')+'>'+esc(w.name)+' ('+esc(w.code)+')</option>';
+    }).join('');
+  var ut=$('upWhTitle'),un=$('upWhNote'),ub=$('upWhBanner');
+  if(ut)ut.textContent=curWhLabel();
+  if(un)un.textContent=isAllWh()
+    ?'Read-only cumulative view. Select a specific warehouse from the top dropdown to upload files.'
+    :'Only this warehouse\'s data will be replaced when you upload files below.';
+  if(ub)ub.style.background=isAllWh()
+    ?'linear-gradient(90deg,#92400e 0%,#d97706 100%)'
+    :'linear-gradient(90deg,var(--navy) 0%,var(--blue) 100%)';
+  var ft=$('fmTitle');if(ft)ft.textContent=isAllWh()?'1. Floor Master (select a warehouse to edit)':('1. Floor Master — '+curWhObj().name);
 }
 function syncWarehouses(){
   return fetch('/api/warehouses?force=true',{cache:'no-store'}).then(function(r){
@@ -641,7 +658,7 @@ function syncWarehouses(){
   }).then(function(res){
     if(res&&Array.isArray(res.warehouses)&&res.warehouses.length){
       saveWhList(res.warehouses);
-      if(!WH_LIST.some(function(w){return w.code===WH})){
+      if(!isAllWh()&&!WH_LIST.some(function(w){return w.code===WH})){
         WH=WH_LIST[0].code;
         localStorage.setItem('ia_active_wh',WH);
       }
@@ -891,7 +908,7 @@ function _renderActiveTab(){
   renderChips();
   if(TAB==='Overview'){
     charts.forEach(function(c){c.destroy()});charts=[];
-    renderAlerts();renderKpis();renderCharts();
+    renderAlerts();renderKpis();renderWhCompCard();renderCharts();
     var nm=flt(D.nearMiss,'Overview');
     buildTable('near','Near-Miss Coaching List (Top 40 Pickers ≥ 80% min qty)',[C('name','Picker'),C('date','Date','date'),C('floor','Floor'),C('pick','Pick','int'),C('billed','Billed','int'),C('ratio','FF%','pct'),C('gap_qty','Qty Gap','int'),C('potential_inr','Potential','money',1),C('reason','Reason','status')],nm,{sort:'billed',hdr:'navy',sheet:'near',sumAmt:'potential_inr',onRow:true,role:'Picker'});
   }else if(TAB==='Summary'){
@@ -923,6 +940,53 @@ function pill(s){
   var sl=String(s||'').toLowerCase();
   var c=sl==='eligible'?'ok':(sl.indexOf('no floor')>-1?'nt':(sl.indexOf('gate')>-1?'ga':'no'));
   return '<span class="pill '+c+'">'+esc(s)+'</span>';
+}
+
+function renderWhCompCard(){
+  var el=$('whCompCard');if(!el)return;
+  var rows=(D&&D.warehouseBreakdown)||[];
+  if(!isAllWh()||!rows.length){el.hidden=true;el.innerHTML='';return}
+  el.hidden=false;
+  var sorted=rows.slice().sort(function(a,b){return (b.total_pool||0)-(a.total_pool||0)});
+  var totP=total(sorted,'wms_pick'),totB=total(sorted,'wms_billed');
+  var totFF=totP?totB/totP:0;
+  el.innerHTML=
+    '<div class="su navy"><span>Warehouse-Wise Cumulative Breakdown ('+sorted.length+' warehouses)</span><span class="ss">Click any row to open that warehouse</span></div>'+
+    '<div class="tw" style="max-height:300px"><table><thead><tr>'+
+      '<th class="l">Warehouse</th><th>Code</th><th>Days</th><th>Pick Qty</th><th>Billed Qty</th><th>FF%</th><th>Pickers</th><th>Checkers</th><th>Helpers</th><th>Binners</th><th>Total Pool (₹)</th>'+
+    '</tr></thead><tbody>'+
+    sorted.map(function(w){
+      return '<tr class="clickable" data-gowh="'+esc(w.code)+'" title="Click to switch to '+esc(w.name)+'">'+
+        '<td class="l"><b>'+esc(w.name)+'</b>'+(w.location?' <span style="color:var(--mute);font-size:11px">• '+esc(w.location)+'</span>':'')+'</td>'+
+        '<td><span class="pill nt">'+esc(w.code)+'</span></td>'+
+        '<td>'+inr(w.working_days)+'</td>'+
+        '<td>'+inr(w.wms_pick)+'</td>'+
+        '<td><b>'+inr(w.wms_billed)+'</b></td>'+
+        '<td style="color:'+(w.ff_ratio>=(CFG.PICKER_MIN_RATIO||0.85)?'var(--grn)':'var(--red)')+';font-weight:700">'+pct(w.ff_ratio)+'</td>'+
+        '<td>₹'+inr(w.picker_pool)+'</td>'+
+        '<td>₹'+inr(w.checker_pool)+'</td>'+
+        '<td>₹'+inr(w.helper_pool)+'</td>'+
+        '<td>₹'+inr(w.binner_pool)+'</td>'+
+        '<td><b style="color:var(--navy)">₹'+inr(w.total_pool)+'</b></td>'+
+      '</tr>';
+    }).join('')+
+    '</tbody><tfoot><tr>'+
+      '<td class="l">TOTAL (ALL)</td><td></td><td></td>'+
+      '<td>'+inr(totP)+'</td><td>'+inr(totB)+'</td><td>'+pct(totFF)+'</td>'+
+      '<td>₹'+inr(total(sorted,'picker_pool'))+'</td>'+
+      '<td>₹'+inr(total(sorted,'checker_pool'))+'</td>'+
+      '<td>₹'+inr(total(sorted,'helper_pool'))+'</td>'+
+      '<td>₹'+inr(total(sorted,'binner_pool'))+'</td>'+
+      '<td>₹'+inr(total(sorted,'total_pool'))+'</td>'+
+    '</tr></tfoot></table></div>';
+  [].forEach.call(el.querySelectorAll('tbody tr.clickable'),function(tr){
+    tr.onclick=function(){
+      WH=tr.getAttribute('data-gowh');
+      localStorage.setItem('ia_active_wh',WH);
+      $('mf').value='';$('fl').value='';$('fr').value='';$('fs').value='';$('fq').value='';
+      renderWhSelector(true);toast('Switched to '+curWhObj().name);load(false);
+    };
+  });
 }
 
 function renderAlerts(){
@@ -1314,8 +1378,13 @@ function renderUmPartsTable(){
     return '<tr><td class="l"><b>'+esc(r.part_no)+'</b></td><td class="l"><span class="pill '+(r.issue.indexOf('Blank')>-1?'ga':'no')+'">'+esc(r.issue)+'</span></td><td>'+inr(r.bill_count)+'</td><td><b>'+inr(r.qty)+'</b></td><td class="l"><input class="in-sm um-bin-in" data-pn="'+esc(r.part_no)+'" placeholder="e.g. B-12, F-04" style="width:140px;text-transform:uppercase"></td></tr>';
   }).join(''):'<tr><td colspan="5" class="empty">🎉 Zero unmapped parts!</td></tr>';
 }
+function _guardNotAll(){
+  if(isAllWh()){toast('Select a specific warehouse first (ALL view is read-only)','warning');return true}
+  return false;
+}
 $('umPrefBody').onclick=function(e){
   var b=e.target.closest('button[data-pf]');if(!b)return;
+  if(_guardNotAll())return;
   var pref=b.getAttribute('data-pf'),fl=$('ump-fl-'+b.getAttribute('data-i')).value;
   reqJson('/api/unmapped/prefix?'+whQs(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prefix:pref,floor:fl})})
     .then(function(){toast('Mapped '+pref+' → '+fl);return load()}).catch(fail);
@@ -1323,6 +1392,7 @@ $('umPrefBody').onclick=function(e){
 $('umSearch').oninput=renderUmPartsTable;$('umIssue').onchange=renderUmPartsTable;$('umLimit').onchange=renderUmPartsTable;
 $('btnUmXls').onclick=function(){downloadExport('unmapped')};
 $('btnUmSave').onclick=function(){
+  if(_guardNotAll())return;
   var items=[].map.call(document.querySelectorAll('.um-bin-in'),function(inp){return{part_no:inp.getAttribute('data-pn'),bin_location:inp.value.trim().toUpperCase()}}).filter(function(x){return x.bin_location});
   if(!items.length){toast('Enter at least one bin location first','warning');return}
   Swal.fire({title:'Saving '+items.length+' bin(s)…',allowOutsideClick:false,didOpen:function(){Swal.showLoading()}});
@@ -1330,6 +1400,7 @@ $('btnUmSave').onclick=function(){
     .then(function(r){Swal.close();toast('Updated '+r.updated+', inserted '+r.inserted+' part(s)!');return load(true)}).catch(function(e){Swal.close();fail(e)});
 };
 $('btnUmBulk').onclick=function(){
+  if(_guardNotAll())return;
   var f=$('umBulkFile').files[0];if(!f){toast('Choose a CSV/Excel file first','warning');return}
   var fdObj=new FormData();fdObj.append('file',f);
   $('umBulkStatus').textContent='Uploading & applying '+f.name+' to '+curWhObj().name+'…';
@@ -1382,6 +1453,7 @@ function readFM(){return [].map.call(document.querySelectorAll('#floorMasterList
 $('floorMasterList').onclick=function(e){var b=e.target.closest('button[data-rmfm]');if(b){FM=readFM();FM.splice(+b.getAttribute('data-rmfm'),1);renderFM()}};
 $('btnAFM').onclick=function(){FM=readFM();FM.push({floor:'',prefix:'',notes:''});renderFM()};
 $('btnSFM').onclick=function(){
+  if(_guardNotAll())return;
   reqJson('/api/floor-master?'+whQs(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(readFM().filter(function(r){return r.floor&&r.prefix}))})
     .then(function(){toast('Floor Master saved & synced!');return load()}).catch(fail);
 };
@@ -1391,6 +1463,7 @@ function fsRow(r){return '<tr><td class="l"><select class="fc-fl in-sm" style="w
 function renderFS(){$('floorCfgBody').innerHTML=FS.map(fsRow).join('')}
 $('btnAFR').onclick=function(){$('floorCfgBody').insertAdjacentHTML('beforeend',fsRow({floor:'',rate:CFG.FLOOR_RATE||0.25,min_qty:0,share_pct:0,notes:''}))};
 $('btnSFR').onclick=function(){
+  if(_guardNotAll())return;
   var rows=[].map.call(document.querySelectorAll('#floorCfgBody tr'),function(tr){return{floor:tr.querySelector('.fc-fl').value,rate:+tr.querySelector('.fc-rt').value||0,min_qty:+tr.querySelector('.fc-mq').value||0,share_pct:+tr.querySelector('.fc-pc').value||0,notes:tr.querySelector('.fc-no').value}}).filter(function(r){return r.floor});
   reqJson('/api/floor-shares?'+whQs(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(rows)})
     .then(function(){toast('Floor Share % rules saved!');return load()}).catch(fail);
@@ -1423,7 +1496,7 @@ $('binnerCfgBody').onclick=function(e){
     if(res.isConfirmed)reqJson('/api/binners/'+BW[i].id+'?'+whQs(),{method:'DELETE'}).then(function(){toast('Deleted binner');return load()}).catch(fail);
   });
 };
-$('btnABR').onclick=function(){if(!FM.length){toast('Add floors first','warning');return}BW.unshift({id:null,floor:FM[0].floor,binner_name:'',notes:''});editIdx=0;drawBW()};
+$('btnABR').onclick=function(){if(_guardNotAll())return;if(!FM.length){toast('Add floors first','warning');return}BW.unshift({id:null,floor:FM[0].floor,binner_name:'',notes:''});editIdx=0;drawBW()};
 
 /* ---- Policy Drawer + Live What-If Preview ---- */
 var FIELDS=[['PICKER_MIN_QTY','Picker: min billed/day','number'],['PICKER_MIN_RATIO','Picker/Floor: min FF% (0.85=85%)','number'],['PICKER_RATE','Picker: ₹ / unit','number'],['CHECKER_HELPER_MIN_QTY','Checker/Helper: min billed/day','number'],['POOL_RATE','Checker+Helper pool ₹ / unit','number'],['CHECKER_SHARE','Checker share (0–1)','number'],['HELPER_SHARE','Helper share (0–1)','number'],['FLOOR_RATE','Floor pool rate ₹ / WMS billed','number'],['DATE_BASIS','Working date basis','select:Ticket Entry,Billing'],['MONTHLY_GATE','Apply monthly gate to pickers','bool'],['PICKER_MONTHLY_MIN','Monthly gate: min billed','number'],['EXCLUDE_NAMES','Exclude names (comma list)','text']];
@@ -1439,6 +1512,7 @@ function updateWhatIf(){
   $('whatIfVal').textContent='₹'+inr(curTot)+' → ₹'+inr(est)+(diff?' ('+(diff>0?'+':'')+'₹'+inr(diff)+')':'');
 }
 $('btnSet').onclick=function(){
+  if(isAllWh()){toast('Select a specific warehouse to edit its policy','warning');return}
   $('form').innerHTML=FIELDS.map(function(f){
     var v=CFG[f[0]];
     if(f[2]==='bool')return '<div class="chk"><input type="checkbox" id="f_'+f[0]+'" '+(v===true||String(v).toUpperCase()==='TRUE'?'checked':'')+'><label style="margin:0">'+f[1]+'</label></div>';
@@ -1477,6 +1551,7 @@ function bindUpload(id,tbl,label){
   $(id).onchange=function(){
     var f=this.files[0];this.value='';
     if(!f)return;
+    if(isAllWh()){toast('Select a specific warehouse before uploading files','warning');return}
     if(upBusy){toast('Another upload is already in progress','warning');return}
     if(typeof XLSX==='undefined'){fail(new Error('Excel parser failed to load. Check internet connection and refresh.'));return}
 
