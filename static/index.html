@@ -221,6 +221,12 @@ tfoot td{font-weight:800;position:sticky;bottom:0;background:var(--blueS);border
 body.busy .ct{opacity:.65;pointer-events:none}
 
 .in-sm{padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fff;font:inherit;font-size:12px;color:var(--ink)}
+.wh-wrap{display:flex;align-items:center;gap:6px;background:var(--blueS);border:1px solid var(--blueB);border-radius:10px;padding:3px 6px 3px 10px}
+.wh-wrap .wh-ico{font-size:13px;line-height:1}
+.wh-sel{border:0;background:transparent;font:inherit;font-weight:700;font-size:12px;color:var(--navy);cursor:pointer;outline:none;max-width:170px;padding:4px 2px}
+.wh-banner{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:12px 16px;margin-bottom:14px;border-radius:12px;background:linear-gradient(90deg,var(--navy) 0%,var(--blue) 100%);color:#fff;box-shadow:var(--sh)}
+.wh-banner b{font-size:14px}
+.wh-banner span{font-size:12px;color:#dbeafe}
 
 @media(max-width:1280px){.kg{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:1100px){.c8,.c4,.c6,.adm-c5,.adm-c7{grid-column:span 12}}
@@ -305,6 +311,13 @@ body.busy .ct{opacity:.65;pointer-events:none}
       <span class="spd" id="spdBadge" hidden>⚡ —</span>
     </div>
     <div class="tbr">
+      <div class="wh-wrap" title="Switch active warehouse">
+        <span class="wh-ico">🏭</span>
+        <select id="whSelect" class="wh-sel" aria-label="Select Warehouse">
+          <option value="MAIN">Main Warehouse</option>
+        </select>
+        <button class="btn sm w" id="btnQuickAddWh" type="button" title="Add New Warehouse" style="padding:3px 7px;font-weight:800">+</button>
+      </div>
       <button class="btn x" id="btnXls">⬇ <span class="lb">Export Excel</span></button>
       <button class="btn p" id="btnSet">⚙ <span class="lb">Policy</span></button>
       <button class="btn g" id="btnRef" title="Force Refresh from Supabase">↻</button>
@@ -412,6 +425,13 @@ body.busy .ct{opacity:.65;pointer-events:none}
 
       <!-- 9. UPLOADER CENTER -->
       <section data-t="Uploader" hidden>
+        <div class="wh-banner" id="upWhBanner">
+          <div>
+            <span>Active Upload Target Warehouse</span><br>
+            <b id="upWhTitle">Main Warehouse (MAIN)</b>
+          </div>
+          <span id="upWhNote">Only this warehouse's data will be replaced when you upload files below.</span>
+        </div>
         <div class="kg" style="grid-template-columns:repeat(4,minmax(0,1fr))">
           <div class="card uc" onclick="document.getElementById('up-wms').click()">
             <div style="font-size:30px;margin-bottom:6px">📄</div>
@@ -456,8 +476,20 @@ body.busy .ct{opacity:.65;pointer-events:none}
       <!-- 10. ADMIN CONSOLE -->
       <section data-t="Admin" hidden>
         <div class="adm-grid">
+          <div class="card adm-c12">
+            <div class="su navy">
+              <div><span>0. Warehouses Management</span><span class="ss" id="whCount" style="margin-left:8px"></span></div>
+              <button class="btn w sm" id="btnAddWh">+ Add Warehouse</button>
+            </div>
+            <div class="tw" style="max-height:260px">
+              <table>
+                <thead><tr><th class="l">Code</th><th class="l">Warehouse Name</th><th class="l">Location</th><th class="l">Notes</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody id="whCfgBody"></tbody>
+              </table>
+            </div>
+          </div>
           <div class="card adm-c5">
-            <div class="su navy"><span>1. Floor Master</span><div style="display:flex;gap:6px"><button class="btn w sm" id="btnAFM">+ Floor</button><button class="btn p sm" id="btnSFM">Save</button></div></div>
+            <div class="su navy"><span id="fmTitle">1. Floor Master</span><div style="display:flex;gap:6px"><button class="btn w sm" id="btnAFM">+ Floor</button><button class="btn p sm" id="btnSFM">Save</button></div></div>
             <div class="adm-body" id="floorMasterList"></div>
           </div>
           <div class="card adm-c7">
@@ -570,6 +602,98 @@ var F={month:'',role:'',name:'',status:'',floor:''};
 var TAB='Overview';
 var NEED={Overview:'month role name status',Summary:'month role name status',Pickers:'month name status floor',Checkers:'month name status floor',Helpers:'month name status floor',Binners:'month name status floor','Floor Wise':'month name floor status',Unmapped:'',Uploader:'',Admin:''};
 var FM=[],FS=[],BW=[],CFG={};
+var WH=(localStorage.getItem('ia_active_wh')||'MAIN').toUpperCase();
+var WH_LIST=[{code:'MAIN',name:'Main Warehouse',location:'',is_active:true,notes:''}];
+function curWhObj(){return WH_LIST.find(function(w){return w.code===WH})||{code:WH,name:WH}}
+function curWhLabel(){var w=curWhObj();return w.name+' ('+w.code+')'}
+function whQs(extra){
+  var p=new URLSearchParams(Object.assign({warehouse:WH},extra||{}));
+  return p.toString();
+}
+function renderWhSelector(){
+  var s=$('whSelect');if(!s)return;
+  if(!WH_LIST.length)WH_LIST=[{code:'MAIN',name:'Main Warehouse',location:'',is_active:true,notes:''}];
+  if(!WH_LIST.some(function(w){return w.code===WH}))WH=WH_LIST[0].code;
+  localStorage.setItem('ia_active_wh',WH);
+  s.innerHTML=WH_LIST.map(function(w){
+    return '<option value="'+esc(w.code)+'"'+(w.code===WH?' selected':'')+'>'+esc(w.name)+' ('+esc(w.code)+')</option>';
+  }).join('');
+  var ut=$('upWhTitle');if(ut)ut.textContent=curWhLabel();
+  var ft=$('fmTitle');if(ft)ft.textContent='1. Floor Master — '+curWhObj().name;
+}
+function renderWhAdmin(){
+  var h=$('whCfgBody');if(!h)return;
+  $('whCount').textContent=WH_LIST.length+' warehouse'+(WH_LIST.length===1?'':'s');
+  h.innerHTML=WH_LIST.map(function(w,i){
+    var isCur=(w.code===WH);
+    return '<tr>'+
+      '<td class="l"><span class="pill '+(isCur?'ok':'nt')+'">'+esc(w.code)+'</span></td>'+
+      '<td class="l"><b>'+esc(w.name)+'</b>'+(isCur?' <span style="font-size:10.5px;color:var(--grn);font-weight:700">• ACTIVE</span>':'')+'</td>'+
+      '<td class="l" style="color:var(--mute)">'+esc(w.location||'—')+'</td>'+
+      '<td class="l" style="color:var(--mute)">'+esc(w.notes||'')+'</td>'+
+      '<td>'+pill(w.is_active!==false?'Eligible':'Inactive').replace('Eligible','Active')+'</td>'+
+      '<td>'+
+        (isCur?'':'<button class="btn p sm" data-wha="use" data-whi="'+i+'">Switch</button> ')+
+        '<button class="btn sm" data-wha="edit" data-whi="'+i+'">Edit</button> '+
+        (WH_LIST.length>1?'<button class="btn d sm" data-wha="del" data-whi="'+i+'">Delete</button>':'')+
+      '</td></tr>';
+  }).join('');
+}
+function openWhDialog(existing){
+  var isEdit=!!existing;
+  Swal.fire({
+    title:isEdit?('Edit Warehouse — '+existing.code):'Add New Warehouse',
+    html:
+      '<div style="text-align:left;font-size:12.5px">'+
+      '<label style="display:block;font-weight:700;margin-top:8px">Warehouse Code *</label>'+
+      '<input id="sw-wh-code" class="swal2-input" style="width:100%;margin:4px 0 0;text-transform:uppercase" placeholder="e.g. JPR, DEL, MUM" value="'+esc(existing?existing.code:'')+'" '+(isEdit?'disabled':'')+'>'+
+      '<label style="display:block;font-weight:700;margin-top:10px">Warehouse Name *</label>'+
+      '<input id="sw-wh-name" class="swal2-input" style="width:100%;margin:4px 0 0" placeholder="e.g. Jaipur Hub" value="'+esc(existing?existing.name:'')+'">'+
+      '<label style="display:block;font-weight:700;margin-top:10px">Location / City</label>'+
+      '<input id="sw-wh-loc" class="swal2-input" style="width:100%;margin:4px 0 0" placeholder="e.g. Jaipur, Rajasthan" value="'+esc(existing?existing.location||'':'')+'">'+
+      '<label style="display:block;font-weight:700;margin-top:10px">Notes</label>'+
+      '<input id="sw-wh-notes" class="swal2-input" style="width:100%;margin:4px 0 0" placeholder="Optional notes" value="'+esc(existing?existing.notes||'':'')+'">'+
+      (isEdit?'':'<div style="margin-top:10px;padding:8px 10px;background:#eff6ff;border-radius:8px;color:#1e40af;font-size:11.5px">Default policy config, floor master (B/G/F/S), and floor rules auto-create ho jayenge — bas 4 files upload karni hain!</div>')+
+      '</div>',
+    showCancelButton:true,
+    confirmButtonText:isEdit?'Save Changes':'Create Warehouse',
+    confirmButtonColor:'#002b5c',
+    preConfirm:function(){
+      var code=$('sw-wh-code').value.trim().toUpperCase();
+      var name=$('sw-wh-name').value.trim();
+      var location=$('sw-wh-loc').value.trim();
+      var notes=$('sw-wh-notes').value.trim();
+      if(!name){Swal.showValidationMessage('Warehouse name is required');return false}
+      if(!isEdit&&!code){Swal.showValidationMessage('Warehouse code is required (e.g. JPR)');return false}
+      return {code:code,name:name,location:location,notes:notes};
+    }
+  }).then(function(res){
+    if(!res.isConfirmed)return;
+    var val=res.value;
+    if(isEdit){
+      reqJson('/api/warehouses/'+encodeURIComponent(existing.code),{
+        method:'PUT',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({name:val.name,location:val.location,notes:val.notes,is_active:true})
+      }).then(function(r){
+        WH_LIST=r.warehouses||WH_LIST;renderWhSelector();renderWhAdmin();
+        toast('Warehouse updated!');return load(false);
+      }).catch(fail);
+    }else{
+      reqJson('/api/warehouses',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(val)
+      }).then(function(r){
+        WH_LIST=r.warehouses||WH_LIST;
+        WH=(r.warehouse&&r.warehouse.code)||val.code;
+        localStorage.setItem('ia_active_wh',WH);
+        renderWhSelector();renderWhAdmin();
+        toast('Created '+val.name+'! Switching to Uploader…');
+        switchTab('Uploader');
+        return load(false);
+      }).catch(fail);
+    }
+  });
+}
 
 function reqJson(url,opts){
   return fetch(url,opts).then(function(r){
@@ -579,12 +703,16 @@ function reqJson(url,opts){
 }
 
 function load(force){
-  $('sub').innerHTML='<span class="sp" style="color:var(--blue)"></span> Loading…';
+  $('sub').innerHTML='<span class="sp" style="color:var(--blue)"></span> Loading '+esc(curWhObj().name)+'…';
   document.body.classList.add('busy');
-  var qs=new URLSearchParams({from_date:$('ff').value,to_date:$('ft').value}).toString();
+  var qs=whQs({from_date:$('ff').value,to_date:$('ft').value});
   var url=force?'/api/refresh?'+qs:'/api/data?'+qs;
   return reqJson(url,{method:force?'POST':'GET'}).then(function(d){
-    D=d;CFG=d.cfg||{};FM=JSON.parse(JSON.stringify(d.floorMaster||[]));FS=JSON.parse(JSON.stringify(d.floorShares||[]));BW=JSON.parse(JSON.stringify(d.binnerWorkforce||[]));
+    D=d;
+    if(Array.isArray(d.warehouses)&&d.warehouses.length)WH_LIST=d.warehouses;
+    if(d.warehouse){WH=d.warehouse;localStorage.setItem('ia_active_wh',WH)}
+    CFG=d.cfg||{};FM=JSON.parse(JSON.stringify(d.floorMaster||[]));FS=JSON.parse(JSON.stringify(d.floorShares||[]));BW=JSON.parse(JSON.stringify(d.binnerWorkforce||[]));
+    renderWhSelector();
     rend();document.body.classList.remove('busy');
   }).catch(function(e){document.body.classList.remove('busy');$('sub').textContent='Error';fail(e)});
 }
@@ -634,9 +762,9 @@ function flt(rows,view){
 
 function rend(){
   var dr=D.dateRange||{};
-  $('sub').textContent=!D.empty?(fd(dr.from)+' – '+fd(dr.to)+' · '+D.kpis.working_days+' working days'):'No data yet — upload WMS file';
+  $('sub').textContent=!D.empty?(curWhObj().name+' · '+fd(dr.from)+' – '+fd(dr.to)+' · '+D.kpis.working_days+' days'):(curWhObj().name+' · No data yet — upload WMS file');
   $('spdBadge').hidden=false;$('spdBadge').textContent='⚡ '+D.loadMs+' ms';
-  $('sbMeta').textContent='Basis: '+CFG.DATE_BASIS+' • FF ≥ '+Math.round((CFG.PICKER_MIN_RATIO||0.85)*100)+'%';
+  $('sbMeta').textContent='WH: '+WH+' • '+CFG.DATE_BASIS+' • FF ≥ '+Math.round((CFG.PICKER_MIN_RATIO||0.85)*100)+'%';
   $('fsTitle').textContent='2. Floor Share % (FF% ≥ '+Math.round((CFG.PICKER_MIN_RATIO||0.85)*100)+'%)';
 
   var rc=D.kpis.role_counts||{};
@@ -654,7 +782,7 @@ function rend(){
   $('cnt-stf').textContent=inr(D.counts.stock_transfer||0);
   $('cnt-stock').textContent=inr(D.counts.stock_data||0);
 
-  renderFM();renderFS();renderBW();renderUnmapped();views();
+  renderWhAdmin();renderFM();renderFS();renderBW();renderUnmapped();views();
 }
 
 function switchTab(tab){
@@ -951,7 +1079,7 @@ function openEmpModal(name,role){
     '<div class="mk"><span>Total Billed Qty</span><b>'+inr(billed)+'</b></div>'+
     '<div class="mk"><span>Avg Fill Rate</span><b>'+pct(ff)+'</b></div>';
 
-  lastSlipText='India Automotives — Incentive Slip\nEmployee: '+name+' ('+role+')\nDays: '+rows.length+' ('+elig+' eligible)\nPick Qty: '+inr(pick)+' | Billed Qty: '+inr(billed)+' | FF%: '+pct(ff)+'\nFinal Incentive: ₹'+inr(inc);
+  lastSlipText='India Automotives ('+curWhObj().name+') — Incentive Slip\nEmployee: '+name+' ('+role+')\nDays: '+rows.length+' ('+elig+' eligible)\nPick Qty: '+inr(pick)+' | Billed Qty: '+inr(billed)+' | FF%: '+pct(ff)+'\nFinal Incentive: ₹'+inr(inc);
 
   $('empDailyBody').innerHTML=rows.map(function(r){
     return '<tr><td class="l">'+fd(r.date)+'</td><td class="l">'+esc(r.floor||'—')+'</td><td>'+inr(r.pick)+'</td><td>'+inr(r.billed)+'</td><td>'+pct(r.ratio)+'</td><td><b>₹'+inr(r.incentive)+'</b></td><td class="l">'+pill(r.reason)+'</td></tr>';
@@ -996,7 +1124,7 @@ function openFloorModal(floorName){
     ?('<span style="font-size:11px;font-weight:700;color:var(--mute);align-self:center;margin-right:2px">BINNERS ('+assigned.length+'):</span>'+assigned.map(function(n){return '<span class="bchip">'+esc(n)+' • ₹'+inr(perBinner)+'</span>'}).join(''))
     :'<span style="font-size:11.5px;color:var(--mute);font-style:italic">No binners assigned to this floor in Admin Console.</span>';
 
-  lastFloorText='India Automotives — Floor Scorecard\nFloor: '+floorName+'\nEligible Days: '+elig+' / '+rows.length+' (Floor FF% ≥ '+minPct+'%)\nPick Qty: '+inr(pick)+' | Billed Qty: '+inr(billed)+' | Billing %: '+pct(ff)+'\nTotal Floor Pool: ₹'+inr(pool)+'\nBinners ('+assigned.length+'): ₹'+inr(perBinner)+' each'+(assigned.length?'\nTeam: '+assigned.join(', '):'');
+  lastFloorText='India Automotives ('+curWhObj().name+') — Floor Scorecard\nFloor: '+floorName+'\nEligible Days: '+elig+' / '+rows.length+' (Floor FF% ≥ '+minPct+'%)\nPick Qty: '+inr(pick)+' | Billed Qty: '+inr(billed)+' | Billing %: '+pct(ff)+'\nTotal Floor Pool: ₹'+inr(pool)+'\nBinners ('+assigned.length+'): ₹'+inr(perBinner)+' each'+(assigned.length?'\nTeam: '+assigned.join(', '):'');
 
   $('floorDailyBody').innerHTML=rows.map(function(r){
     var fRatio=(r.floor_ff_ratio!==undefined)?r.floor_ff_ratio:(r.floor_pick?r.floor_billed/r.floor_pick:0);
@@ -1072,7 +1200,7 @@ function renderUmPartsTable(){
 $('umPrefBody').onclick=function(e){
   var b=e.target.closest('button[data-pf]');if(!b)return;
   var pref=b.getAttribute('data-pf'),fl=$('ump-fl-'+b.getAttribute('data-i')).value;
-  reqJson('/api/unmapped/prefix',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prefix:pref,floor:fl})})
+  reqJson('/api/unmapped/prefix?'+whQs(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prefix:pref,floor:fl})})
     .then(function(){toast('Mapped '+pref+' → '+fl);return load()}).catch(fail);
 };
 $('umSearch').oninput=renderUmPartsTable;$('umIssue').onchange=renderUmPartsTable;$('umLimit').onchange=renderUmPartsTable;
@@ -1081,19 +1209,51 @@ $('btnUmSave').onclick=function(){
   var items=[].map.call(document.querySelectorAll('.um-bin-in'),function(inp){return{part_no:inp.getAttribute('data-pn'),bin_location:inp.value.trim().toUpperCase()}}).filter(function(x){return x.bin_location});
   if(!items.length){toast('Enter at least one bin location first','warning');return}
   Swal.fire({title:'Saving '+items.length+' bin(s)…',allowOutsideClick:false,didOpen:function(){Swal.showLoading()}});
-  reqJson('/api/unmapped/bins',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(items)})
+  reqJson('/api/unmapped/bins?'+whQs(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(items)})
     .then(function(r){Swal.close();toast('Updated '+r.updated+', inserted '+r.inserted+' part(s)!');return load(true)}).catch(function(e){Swal.close();fail(e)});
 };
 $('btnUmBulk').onclick=function(){
   var f=$('umBulkFile').files[0];if(!f){toast('Choose a CSV/Excel file first','warning');return}
   var fdObj=new FormData();fdObj.append('file',f);
-  $('umBulkStatus').textContent='Uploading & applying '+f.name+'…';
-  reqJson('/api/unmapped/upload',{method:'POST',body:fdObj})
+  $('umBulkStatus').textContent='Uploading & applying '+f.name+' to '+curWhObj().name+'…';
+  reqJson('/api/unmapped/upload?'+whQs(),{method:'POST',body:fdObj})
     .then(function(r){$('umBulkStatus').textContent='Applied! Updated '+r.updated+', inserted '+r.inserted+'.';toast('Bulk bin fixes applied!');$('umBulkFile').value='';return load(true)})
     .catch(function(e){$('umBulkStatus').textContent='Error: '+e.message;fail(e)});
 };
 
 /* ---- Admin Console ---- */
+$('btnAddWh').onclick=function(){openWhDialog(null)};
+$('btnQuickAddWh').onclick=function(){openWhDialog(null)};
+$('whSelect').onchange=function(){
+  WH=this.value;localStorage.setItem('ia_active_wh',WH);
+  $('mf').value='';$('fl').value='';$('fr').value='';$('fs').value='';$('fq').value='';
+  renderWhSelector();load(false);
+};
+$('whCfgBody').onclick=function(e){
+  var b=e.target.closest('button[data-wha]');if(!b)return;
+  var a=b.getAttribute('data-wha'),w=WH_LIST[+b.getAttribute('data-whi')];
+  if(!w)return;
+  if(a==='use'){
+    WH=w.code;localStorage.setItem('ia_active_wh',WH);
+    renderWhSelector();toast('Switched to '+w.name);load(false);return;
+  }
+  if(a==='edit'){openWhDialog(w);return}
+  Swal.fire({
+    title:'Delete '+w.name+' ('+w.code+')?',
+    text:'This will permanently remove ALL uploaded data, floors, config, and binners for '+w.code+' only.',
+    icon:'warning',showCancelButton:true,confirmButtonColor:'#ed1c24',confirmButtonText:'Yes, Delete'
+  }).then(function(res){
+    if(!res.isConfirmed)return;
+    reqJson('/api/warehouses/'+encodeURIComponent(w.code),{method:'DELETE'}).then(function(r){
+      WH_LIST=r.warehouses||[];
+      if(WH===w.code&&WH_LIST.length)WH=WH_LIST[0].code;
+      localStorage.setItem('ia_active_wh',WH);
+      toast('Deleted warehouse '+w.code);
+      renderWhSelector();return load(false);
+    }).catch(fail);
+  });
+};
+
 function renderFM(){
   var h=$('floorMasterList');
   h.innerHTML=FM.map(function(f,i){
@@ -1104,7 +1264,7 @@ function readFM(){return [].map.call(document.querySelectorAll('#floorMasterList
 $('floorMasterList').onclick=function(e){var b=e.target.closest('button[data-rmfm]');if(b){FM=readFM();FM.splice(+b.getAttribute('data-rmfm'),1);renderFM()}};
 $('btnAFM').onclick=function(){FM=readFM();FM.push({floor:'',prefix:'',notes:''});renderFM()};
 $('btnSFM').onclick=function(){
-  reqJson('/api/floor-master',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(readFM().filter(function(r){return r.floor&&r.prefix}))})
+  reqJson('/api/floor-master?'+whQs(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(readFM().filter(function(r){return r.floor&&r.prefix}))})
     .then(function(){toast('Floor Master saved & synced!');return load()}).catch(fail);
 };
 
@@ -1114,16 +1274,16 @@ function renderFS(){$('floorCfgBody').innerHTML=FS.map(fsRow).join('')}
 $('btnAFR').onclick=function(){$('floorCfgBody').insertAdjacentHTML('beforeend',fsRow({floor:'',rate:CFG.FLOOR_RATE||0.25,min_qty:0,share_pct:0,notes:''}))};
 $('btnSFR').onclick=function(){
   var rows=[].map.call(document.querySelectorAll('#floorCfgBody tr'),function(tr){return{floor:tr.querySelector('.fc-fl').value,rate:+tr.querySelector('.fc-rt').value||0,min_qty:+tr.querySelector('.fc-mq').value||0,share_pct:+tr.querySelector('.fc-pc').value||0,notes:tr.querySelector('.fc-no').value}}).filter(function(r){return r.floor});
-  reqJson('/api/floor-shares',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(rows)})
+  reqJson('/api/floor-shares?'+whQs(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(rows)})
     .then(function(){toast('Floor Share % rules saved!');return load()}).catch(fail);
 };
 
 var editIdx=-1;
 function renderBW(){editIdx=-1;drawBW()}
 function drawBW(){
-  $('bwCount').textContent=BW.length+' binners';
+  $('bwCount').textContent=BW.length+' binners ('+WH+')';
   var h=$('binnerCfgBody');
-  if(!BW.length){h.innerHTML='<tr><td colspan="4" class="empty">No binners assigned</td></tr>';return}
+  if(!BW.length){h.innerHTML='<tr><td colspan="4" class="empty">No binners assigned for '+esc(curWhObj().name)+'</td></tr>';return}
   h.innerHTML=BW.map(function(b,i){
     if(i===editIdx)return '<tr><td class="l"><select class="bn-fl in-sm" style="width:150px">'+flOpts(b.floor)+'</select></td><td class="l"><input class="bn-nm in-sm" value="'+esc(b.binner_name)+'" style="width:200px"></td><td class="l"><input class="bn-no in-sm" value="'+esc(b.notes||'')+'" style="width:180px"></td><td><button class="btn p sm" data-a="save">Save</button> <button class="btn sm" data-a="cancel">Cancel</button></td></tr>';
     return '<tr><td class="l">'+esc(b.floor)+'</td><td class="l"><b>'+esc(b.binner_name)+'</b></td><td class="l" style="color:var(--mute)">'+esc(b.notes||'')+'</td><td><button class="btn sm" data-a="edit" data-i="'+i+'">Edit</button> <button class="btn d sm" data-a="del" data-i="'+i+'">Delete</button></td></tr>';
@@ -1137,12 +1297,12 @@ $('binnerCfgBody').onclick=function(e){
   if(a==='save'){
     var tr=b.closest('tr'),item={id:BW[editIdx].id||null,floor:tr.querySelector('.bn-fl').value,binner_name:tr.querySelector('.bn-nm').value.trim(),notes:tr.querySelector('.bn-no').value.trim()};
     if(!item.floor||!item.binner_name){toast('Enter floor & name','warning');return}
-    reqJson('/api/binners',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(item)})
+    reqJson('/api/binners?'+whQs(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(item)})
       .then(function(){toast('Binner saved!');return load()}).catch(fail);
     return;
   }
-  Swal.fire({title:'Delete '+BW[i].binner_name+'?',text:BW[i].floor,icon:'warning',showCancelButton:true,confirmButtonColor:'#ed1c24'}).then(function(res){
-    if(res.isConfirmed)reqJson('/api/binners/'+BW[i].id,{method:'DELETE'}).then(function(){toast('Deleted binner');return load()}).catch(fail);
+  Swal.fire({title:'Delete '+BW[i].binner_name+'?',text:BW[i].floor+' ('+WH+')',icon:'warning',showCancelButton:true,confirmButtonColor:'#ed1c24'}).then(function(res){
+    if(res.isConfirmed)reqJson('/api/binners/'+BW[i].id+'?'+whQs(),{method:'DELETE'}).then(function(){toast('Deleted binner');return load()}).catch(fail);
   });
 };
 $('btnABR').onclick=function(){if(!FM.length){toast('Add floors first','warning');return}BW.unshift({id:null,floor:FM[0].floor,binner_name:'',notes:''});editIdx=0;drawBW()};
@@ -1174,21 +1334,22 @@ $('btnSet').onclick=function(){
 $('btnSave').onclick=function(){
   var out={};FIELDS.forEach(function(f){var e=$('f_'+f[0]);out[f[0]]=f[2]==='bool'?e.checked:(f[2]==='number'?parseFloat(e.value):e.value)});
   closeOverlays();
-  reqJson('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(out)})
-    .then(function(){toast('Policy saved & recalculated!');return load()}).catch(fail);
+  reqJson('/api/config?'+whQs(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(out)})
+    .then(function(){toast('Policy saved for '+curWhObj().name+'!');return load()}).catch(fail);
 };
 
 /* ---- Uploader (Client-side SheetJS parse + 2,000-row chunked streaming — zero Render timeout!) ---- */
 var upBusy=false;
-function sendChunkWithRetry(tbl,payload,retries){
-  return reqJson('/api/upload-chunk/'+tbl,{
+function sendChunkWithRetry(tbl,payload,retries,whCode){
+  var targetWh=whCode||WH;
+  return reqJson('/api/upload-chunk/'+tbl+'?warehouse='+encodeURIComponent(targetWh),{
     method:'POST',
     headers:{'Content-Type':'application/json'},
-    body:JSON.stringify(payload)
+    body:JSON.stringify(Object.assign({warehouse:targetWh},payload))
   }).catch(function(err){
     if(retries>0){
       return new Promise(function(res){setTimeout(res,800)}).then(function(){
-        return sendChunkWithRetry(tbl,payload,retries-1);
+        return sendChunkWithRetry(tbl,payload,retries-1,targetWh);
       });
     }
     throw err;
@@ -1219,25 +1380,26 @@ function bindUpload(id,tbl,label){
         if(!rows.length)throw new Error('File has no non-empty data rows');
 
         var SIZE=2000,total=rows.length,totalChunks=Math.ceil(total/SIZE),totalInserted=0,allWarn=[];
-        st.textContent=label+': parsed '+inr(total)+' rows. Uploading in '+totalChunks+' batches…';
+        var targetWh=WH,targetLabel=curWhLabel();
+        st.textContent='['+targetWh+'] '+label+': parsed '+inr(total)+' rows. Uploading to '+targetLabel+' in '+totalChunks+' batches…';
 
         var idx=0;
         (function next(){
           var start=idx*SIZE,end=Math.min(start+SIZE,total);
           var slice=rows.slice(start,end);
           var isFirst=(idx===0),isLast=(end>=total);
-          sendChunkWithRetry(tbl,{headers:headers,rows:slice,is_first:isFirst,is_last:isLast},2)
+          sendChunkWithRetry(tbl,{headers:headers,rows:slice,is_first:isFirst,is_last:isLast},2,targetWh)
             .then(function(res){
               totalInserted+=(res.inserted||0);
               if(res.warnings&&res.warnings.length&&isFirst)allWarn=res.warnings;
               idx++;
               var pctDone=Math.round((end/total)*100);
               bar.style.width=pctDone+'%';
-              st.textContent=label+': uploaded '+inr(totalInserted)+' / '+inr(total)+' rows ('+pctDone+'%) — batch '+idx+'/'+totalChunks;
+              st.textContent='['+targetWh+'] '+label+': uploaded '+inr(totalInserted)+' / '+inr(total)+' rows ('+pctDone+'%) — batch '+idx+'/'+totalChunks;
               if(!isLast)return next();
               upBusy=false;
-              st.textContent='✅ '+label+' complete! Inserted '+inr(totalInserted)+' rows.'+(allWarn.length?' ('+allWarn.join('; ')+')':'');
-              toast(label+' uploaded ('+inr(totalInserted)+' rows)');
+              st.textContent='✅ ['+targetWh+'] '+label+' complete! Inserted '+inr(totalInserted)+' rows.'+(allWarn.length?' ('+allWarn.join('; ')+')':'');
+              toast(label+' uploaded to '+targetWh+' ('+inr(totalInserted)+' rows)');
               return load(true);
             })
             .catch(function(e){
@@ -1262,8 +1424,8 @@ bindUpload('up-stock','stock_data','Stock');
 
 /* ---- Export Helper ---- */
 function downloadExport(sheet){
-  var qs=new URLSearchParams({from_date:$('ff').value,to_date:$('ft').value,month:F.month,role:F.role,floor:F.floor,status:F.status,q:F.name,sheet:sheet||'all'}).toString();
-  toast('Preparing Excel…','info');
+  var qs=whQs({from_date:$('ff').value,to_date:$('ft').value,month:F.month,role:F.role,floor:F.floor,status:F.status,q:F.name,sheet:sheet||'all'});
+  toast('Preparing Excel for '+curWhObj().name+'…','info');
   window.location.href='/api/export?'+qs;
 }
 

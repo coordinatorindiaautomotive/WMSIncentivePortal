@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 import math
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -176,15 +177,38 @@ _TABLE_SELECT_COLS: Dict[str, str] = {
 }
 
 
+DEFAULT_WAREHOUSE = "MAIN"
+_WH_SCOPED_TABLES = (
+    "raw_data",
+    "bill_data",
+    "stock_transfer",
+    "stock_data",
+    "config",
+    "floor_config",
+    "floor_master",
+    "binner_workforce",
+)
+
+
+def norm_warehouse_code(code: Optional[str]) -> str:
+    """Normalize a warehouse code to uppercase alphanumeric + underscore (default MAIN)."""
+    raw = clean_str(code).upper()
+    cleaned = re.sub(r"[^A-Z0-9_-]+", "_", raw).strip("_-")
+    return cleaned or DEFAULT_WAREHOUSE
+
+
 def _fetch_page(
     table_name: str,
     select_cols: str,
     order_col: Optional[str],
     start: int,
     end: int,
+    warehouse_code: Optional[str] = DEFAULT_WAREHOUSE,
 ) -> Tuple[int, List[Dict[str, Any]]]:
     client = get_client()
     query = client.table(table_name).select(select_cols)
+    if warehouse_code and table_name in _WH_SCOPED_TABLES:
+        query = query.eq("warehouse_code", norm_warehouse_code(warehouse_code))
     if order_col:
         query = query.order(order_col, desc=False)
     resp = query.range(start, end).execute()
@@ -197,17 +221,22 @@ def fetch_all(
     order_col: Optional[str] = "id",
     select_cols: str = "*",
     max_workers: int = 6,
+    warehouse_code: Optional[str] = DEFAULT_WAREHOUSE,
 ) -> List[Dict[str, Any]]:
     """
-    Fetch all rows from a Supabase table using parallel range pagination.
-    Preserves exact deterministic row order when order_col is provided.
+    Fetch all rows from a Supabase table (scoped to warehouse_code when applicable)
+    using parallel range pagination.
     """
     client = get_client()
     pk = "parameter" if table_name == "config" else "id"
+    wh = norm_warehouse_code(warehouse_code) if (warehouse_code and table_name in _WH_SCOPED_TABLES) else None
 
     # Quick count probe to plan parallel page fetches
     try:
-        cnt_resp = client.table(table_name).select(pk, count="exact").limit(1).execute()
+        cnt_q = client.table(table_name).select(pk, count="exact")
+        if wh:
+            cnt_q = cnt_q.eq("warehouse_code", wh)
+        cnt_resp = cnt_q.limit(1).execute()
         total = int(cnt_resp.count or 0)
     except Exception:
         total = -1
@@ -216,7 +245,7 @@ def fetch_all(
     if 0 <= total <= page_size:
         if total == 0:
             return []
-        _, data = _fetch_page(table_name, select_cols, order_col, 0, page_size - 1)
+        _, data = _fetch_page(table_name, select_cols, order_col, 0, page_size - 1, warehouse_code=wh)
         return data
 
     # Parallel multi-page path when exact count is known
@@ -229,7 +258,7 @@ def fetch_all(
         try:
             with ThreadPoolExecutor(max_workers=min(max_workers, len(ranges))) as pool:
                 futures = [
-                    pool.submit(_fetch_page, table_name, select_cols, order_col, s, e)
+                    pool.submit(_fetch_page, table_name, select_cols, order_col, s, e, wh)
                     for s, e in ranges
                 ]
                 for fut in as_completed(futures):
@@ -246,7 +275,7 @@ def fetch_all(
     all_rows: List[Dict[str, Any]] = []
     start = 0
     while True:
-        _, batch = _fetch_page(table_name, select_cols, order_col, start, start + page_size - 1)
+        _, batch = _fetch_page(table_name, select_cols, order_col, start, start + page_size - 1, warehouse_code=wh)
         all_rows.extend(batch)
         if len(batch) < page_size:
             break
@@ -258,9 +287,9 @@ def fetch_dataframe(
     table_name: str,
     page_size: int = 1000,
     use_projection: bool = True,
+    warehouse_code: str = DEFAULT_WAREHOUSE,
 ) -> pd.DataFrame:
-    """Fetch an entire Supabase table as a pandas DataFrame (stripping internal DB id)."""
-    # bill_data & stock_transfer are purely additive lookups; skipping ORDER BY id speeds up 100k+ row scans
+    """Fetch an entire warehouse-scoped Supabase table as a pandas DataFrame."""
     if table_name == "config":
         order_col: Optional[str] = "parameter"
     elif table_name in ("bill_data", "stock_transfer"):
@@ -268,7 +297,14 @@ def fetch_dataframe(
     else:
         order_col = "id"
     select_cols = _TABLE_SELECT_COLS.get(table_name, "*") if use_projection else "*"
-    rows = fetch_all(table_name, page_size=page_size, order_col=order_col, select_cols=select_cols, max_workers=8)
+    rows = fetch_all(
+        table_name,
+        page_size=page_size,
+        order_col=order_col,
+        select_cols=select_cols,
+        max_workers=8,
+        warehouse_code=warehouse_code,
+    )
     if not rows:
         return pd.DataFrame()
     df = pd.DataFrame(rows)
@@ -277,20 +313,20 @@ def fetch_dataframe(
     return df
 
 
-def fetch_all_tables_parallel() -> Dict[str, Any]:
-    """Fetch all 8 Supabase tables concurrently for maximum load speed."""
-    # Ensure client is initialized once on main thread before fan-out
+def fetch_all_tables_parallel(warehouse_code: str = DEFAULT_WAREHOUSE) -> Dict[str, Any]:
+    """Fetch all 8 warehouse-scoped Supabase tables concurrently for maximum load speed."""
+    wh = norm_warehouse_code(warehouse_code)
     get_client()
 
     tasks: Dict[str, Callable[[], Any]] = {
-        "raw_df": lambda: fetch_dataframe("raw_data", use_projection=True),
-        "bill_df": lambda: fetch_dataframe("bill_data", use_projection=True),
-        "transfer_df": lambda: fetch_dataframe("stock_transfer", use_projection=True),
-        "stock_df": lambda: fetch_dataframe("stock_data", use_projection=True),
-        "config_rows": fetch_config,
-        "floor_config": fetch_floor_config,
-        "floor_master": fetch_floor_master,
-        "binner_workforce": fetch_binner_workforce,
+        "raw_df": lambda: fetch_dataframe("raw_data", use_projection=True, warehouse_code=wh),
+        "bill_df": lambda: fetch_dataframe("bill_data", use_projection=True, warehouse_code=wh),
+        "transfer_df": lambda: fetch_dataframe("stock_transfer", use_projection=True, warehouse_code=wh),
+        "stock_df": lambda: fetch_dataframe("stock_data", use_projection=True, warehouse_code=wh),
+        "config_rows": lambda: fetch_config(wh),
+        "floor_config": lambda: fetch_floor_config(wh),
+        "floor_master": lambda: fetch_floor_master(wh),
+        "binner_workforce": lambda: fetch_binner_workforce(wh),
     }
     bundle: Dict[str, Any] = {}
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -301,21 +337,25 @@ def fetch_all_tables_parallel() -> Dict[str, Any]:
     return bundle
 
 
-def get_row_count(table_name: str) -> int:
-    """Return exact row count from Supabase without downloading table contents."""
+def get_row_count(table_name: str, warehouse_code: str = DEFAULT_WAREHOUSE) -> int:
+    """Return exact row count from Supabase for a specific warehouse."""
     client = get_client()
     pk = "parameter" if table_name == "config" else "id"
-    resp = client.table(table_name).select(pk, count="exact").limit(1).execute()
+    q = client.table(table_name).select(pk, count="exact")
+    if table_name in _WH_SCOPED_TABLES:
+        q = q.eq("warehouse_code", norm_warehouse_code(warehouse_code))
+    resp = q.limit(1).execute()
     return int(resp.count or 0)
 
 
-def get_all_counts() -> Dict[str, int]:
+def get_all_counts(warehouse_code: str = DEFAULT_WAREHOUSE) -> Dict[str, int]:
     """Return exact live row counts for all 4 uploadable data tables in parallel."""
+    wh = norm_warehouse_code(warehouse_code)
     tables = ("raw_data", "bill_data", "stock_transfer", "stock_data")
     get_client()
     counts: Dict[str, int] = {}
     with ThreadPoolExecutor(max_workers=4) as pool:
-        future_map = {pool.submit(get_row_count, t): t for t in tables}
+        future_map = {pool.submit(get_row_count, t, wh): t for t in tables}
         for fut in as_completed(future_map):
             tbl = future_map[fut]
             try:
@@ -325,26 +365,45 @@ def get_all_counts() -> Dict[str, int]:
     return counts
 
 
-def clear_table(table_name: str, batch_span: int = 20000) -> None:
+def clear_table(
+    table_name: str,
+    batch_span: int = 20000,
+    warehouse_code: str = DEFAULT_WAREHOUSE,
+) -> None:
     """
-    Delete all rows in a table safely.
-    Falls back to batched ID-range deletes if a single delete hits Supabase's statement_timeout
-    on very large tables (100k+ rows).
+    Delete all rows belonging to a specific warehouse safely.
+    Never touches rows of other warehouses.
+    Falls back to batched ID-range deletes on very large tables (100k+ rows).
     """
     client = get_client()
+    wh = norm_warehouse_code(warehouse_code)
     if table_name == "config":
-        client.table(table_name).delete().neq("parameter", "__impossible__").execute()
+        client.table(table_name).delete().eq("warehouse_code", wh).execute()
         return
 
     try:
-        client.table(table_name).delete().gte("id", 0).execute()
+        client.table(table_name).delete().eq("warehouse_code", wh).execute()
         return
     except Exception:
         pass
 
     # Batched ID-range fallback for huge tables
-    min_resp = client.table(table_name).select("id").order("id", desc=False).limit(1).execute()
-    max_resp = client.table(table_name).select("id").order("id", desc=True).limit(1).execute()
+    min_resp = (
+        client.table(table_name)
+        .select("id")
+        .eq("warehouse_code", wh)
+        .order("id", desc=False)
+        .limit(1)
+        .execute()
+    )
+    max_resp = (
+        client.table(table_name)
+        .select("id")
+        .eq("warehouse_code", wh)
+        .order("id", desc=True)
+        .limit(1)
+        .execute()
+    )
     if not min_resp.data or not max_resp.data:
         return
 
@@ -353,16 +412,31 @@ def clear_table(table_name: str, batch_span: int = 20000) -> None:
     cur = lo
     while cur <= hi:
         nxt = cur + batch_span
-        client.table(table_name).delete().gte("id", cur).lt("id", nxt).execute()
+        (
+            client.table(table_name)
+            .delete()
+            .eq("warehouse_code", wh)
+            .gte("id", cur)
+            .lt("id", nxt)
+            .execute()
+        )
         cur = nxt
 
 
-def insert_chunk(table_name: str, records: List[Dict[str, Any]]) -> int:
-    """Sanitize and insert a single chunk of records into a Supabase table."""
+def insert_chunk(
+    table_name: str,
+    records: List[Dict[str, Any]],
+    warehouse_code: str = DEFAULT_WAREHOUSE,
+) -> int:
+    """Sanitize, stamp warehouse_code, and insert a single chunk of records."""
     if not records:
         return 0
+    wh = norm_warehouse_code(warehouse_code)
     client = get_client()
     sanitized = _sanitize_records(records)
+    if table_name in _WH_SCOPED_TABLES:
+        for rec in sanitized:
+            rec["warehouse_code"] = wh
     client.table(table_name).insert(sanitized).execute()
     return len(sanitized)
 
@@ -372,22 +446,21 @@ def replace_table(
     records: List[Dict[str, Any]],
     chunk_size: int = 2000,
     progress_cb: Optional[Callable[[float, str], None]] = None,
+    warehouse_code: str = DEFAULT_WAREHOUSE,
 ) -> int:
     """
-    Replace all data in a Supabase table cleanly in chunks of chunk_size rows.
-
-    Calls progress_cb(fraction_0_to_1, status_message) on each step.
+    Replace all data in a Supabase table for a specific warehouse cleanly in chunks.
     """
-    client = get_client()
+    wh = norm_warehouse_code(warehouse_code)
     total = len(records)
 
     if progress_cb:
-        progress_cb(0.05, f"Clearing existing rows in `{table_name}`...")
-    clear_table(table_name)
+        progress_cb(0.05, f"Clearing existing `{wh}` rows in `{table_name}`...")
+    clear_table(table_name, warehouse_code=wh)
 
     if total == 0:
         if progress_cb:
-            progress_cb(1.0, f"`{table_name}` cleared (0 rows uploaded).")
+            progress_cb(1.0, f"`{table_name}` ({wh}) cleared (0 rows uploaded).")
         return 0
 
     inserted = 0
@@ -396,14 +469,12 @@ def replace_table(
     for idx in range(num_chunks):
         start = idx * chunk_size
         end = min(start + chunk_size, total)
-        chunk = _sanitize_records(records[start:end])
-        client.table(table_name).insert(chunk).execute()
-        inserted += len(chunk)
+        inserted += insert_chunk(table_name, records[start:end], warehouse_code=wh)
         if progress_cb:
             frac = 0.05 + 0.95 * (inserted / total)
             progress_cb(
                 min(1.0, frac),
-                f"Uploaded chunk {idx + 1}/{num_chunks} ({inserted:,} / {total:,} rows)...",
+                f"[{wh}] Uploaded chunk {idx + 1}/{num_chunks} ({inserted:,} / {total:,} rows)...",
             )
 
     return inserted
@@ -567,15 +638,124 @@ def map_stock_df(df: pd.DataFrame) -> Tuple[List[Dict[str, Any]], Dict[str, Opti
 
 
 # ---------------------------------------------------------------------------
-# Config CRUD
+# Warehouse Registry CRUD (Multi-Warehouse Master)
 # ---------------------------------------------------------------------------
 
-def fetch_config() -> List[Dict[str, Any]]:
-    return fetch_all("config", order_col="parameter")
+def fetch_warehouses() -> List[Dict[str, Any]]:
+    """Fetch all registered warehouses ordered by id. Falls back cleanly to MAIN."""
+    client = get_client()
+    resp = client.table("warehouses").select("id,code,name,location,is_active,notes").order("id", desc=False).execute()
+    rows = resp.data or []
+    if not rows:
+        return [{"id": 1, "code": DEFAULT_WAREHOUSE, "name": "Main Warehouse", "location": "", "is_active": True, "notes": ""}]
+    return rows
 
 
-def save_config(updates: Dict[str, Any], descriptions: Optional[Dict[str, str]] = None) -> None:
-    """Upsert one or more config parameters in Supabase."""
+def seed_warehouse_defaults(warehouse_code: str) -> None:
+    """Seed default policy config, floor_master, and floor_config for a new warehouse."""
+    wh = norm_warehouse_code(warehouse_code)
+    client = get_client()
+
+    # 1. Config defaults
+    cfg_rows = [
+        {"warehouse_code": wh, "parameter": k, "value": str(v), "description": ""}
+        for k, v in DEFAULT_CONFIG.items()
+    ]
+    client.table("config").upsert(cfg_rows, on_conflict="warehouse_code,parameter").execute()
+
+    # 2. Floor Master defaults (B, G, F, S)
+    fm_defaults = [
+        {"warehouse_code": wh, "floor": "Basement", "prefix": "B", "notes": "Bin locations starting with B"},
+        {"warehouse_code": wh, "floor": "Ground Floor", "prefix": "G", "notes": "Bin locations starting with G"},
+        {"warehouse_code": wh, "floor": "First Floor", "prefix": "F", "notes": "Bin locations starting with F"},
+        {"warehouse_code": wh, "floor": "Second Floor", "prefix": "S", "notes": "Bin locations starting with S"},
+    ]
+    client.table("floor_master").upsert(fm_defaults, on_conflict="warehouse_code,floor").execute()
+
+    # 3. Floor Config defaults
+    fc_defaults = [
+        {"warehouse_code": wh, "floor": "Basement", "rate": 0.25, "min_qty": 0, "share_pct": 35, "notes": "Default configuration"},
+        {"warehouse_code": wh, "floor": "Ground Floor", "rate": 0.25, "min_qty": 0, "share_pct": 10, "notes": "Default configuration"},
+        {"warehouse_code": wh, "floor": "First Floor", "rate": 0.25, "min_qty": 0, "share_pct": 45, "notes": "Default configuration"},
+        {"warehouse_code": wh, "floor": "Second Floor", "rate": 0.25, "min_qty": 0, "share_pct": 10, "notes": "Default configuration"},
+    ]
+    client.table("floor_config").upsert(fc_defaults, on_conflict="warehouse_code,floor").execute()
+
+
+def create_warehouse(
+    code: str,
+    name: str,
+    location: str = "",
+    notes: str = "",
+) -> Dict[str, Any]:
+    """Create a new warehouse and auto-seed its default config & floor masters."""
+    wh_code = norm_warehouse_code(code or name)
+    wh_name = clean_str(name)
+    if not wh_name:
+        raise ValueError("Warehouse name is required.")
+    client = get_client()
+    payload = {
+        "code": wh_code,
+        "name": wh_name,
+        "location": clean_str(location),
+        "is_active": True,
+        "notes": clean_str(notes),
+    }
+    resp = client.table("warehouses").insert(payload).execute()
+    created = (resp.data or [payload])[0]
+    seed_warehouse_defaults(wh_code)
+    return created
+
+
+def update_warehouse(
+    code: str,
+    name: str,
+    location: str = "",
+    notes: str = "",
+    is_active: bool = True,
+) -> Dict[str, Any]:
+    wh_code = norm_warehouse_code(code)
+    wh_name = clean_str(name)
+    if not wh_name:
+        raise ValueError("Warehouse name is required.")
+    client = get_client()
+    payload = {
+        "name": wh_name,
+        "location": clean_str(location),
+        "notes": clean_str(notes),
+        "is_active": bool(is_active),
+    }
+    resp = client.table("warehouses").update(payload).eq("code", wh_code).execute()
+    return (resp.data or [{"code": wh_code, **payload}])[0]
+
+
+def delete_warehouse(code: str) -> None:
+    """Delete a warehouse and all data belonging to it (protects last remaining warehouse)."""
+    wh_code = norm_warehouse_code(code)
+    all_wh = fetch_warehouses()
+    if len(all_wh) <= 1:
+        raise ValueError("Cannot delete the last remaining warehouse.")
+    for tbl in _WH_SCOPED_TABLES:
+        clear_table(tbl, warehouse_code=wh_code)
+    client = get_client()
+    client.table("warehouses").delete().eq("code", wh_code).execute()
+
+
+# ---------------------------------------------------------------------------
+# Config CRUD (per warehouse)
+# ---------------------------------------------------------------------------
+
+def fetch_config(warehouse_code: str = DEFAULT_WAREHOUSE) -> List[Dict[str, Any]]:
+    return fetch_all("config", order_col="parameter", warehouse_code=warehouse_code)
+
+
+def save_config(
+    updates: Dict[str, Any],
+    descriptions: Optional[Dict[str, str]] = None,
+    warehouse_code: str = DEFAULT_WAREHOUSE,
+) -> None:
+    """Upsert one or more config parameters in Supabase for a specific warehouse."""
+    wh = norm_warehouse_code(warehouse_code)
     client = get_client()
     payload: List[Dict[str, Any]] = []
     for param, val in updates.items():
@@ -585,57 +765,76 @@ def save_config(updates: Dict[str, Any], descriptions: Optional[Dict[str, str]] 
             val_str = ""
         else:
             val_str = str(val)
-        row: Dict[str, Any] = {"parameter": str(param).strip().upper(), "value": val_str}
+        row: Dict[str, Any] = {
+            "warehouse_code": wh,
+            "parameter": str(param).strip().upper(),
+            "value": val_str,
+        }
         if descriptions and param in descriptions:
             row["description"] = descriptions[param]
         payload.append(row)
     if payload:
-        client.table("config").upsert(payload, on_conflict="parameter").execute()
+        client.table("config").upsert(payload, on_conflict="warehouse_code,parameter").execute()
 
 
 # ---------------------------------------------------------------------------
 # Floor Master CRUD (+ Sync FLOOR_PREFIX_MAP)
 # ---------------------------------------------------------------------------
 
-def fetch_floor_master() -> List[Dict[str, Any]]:
-    return fetch_all("floor_master", order_col="id")
+def fetch_floor_master(warehouse_code: str = DEFAULT_WAREHOUSE) -> List[Dict[str, Any]]:
+    return fetch_all("floor_master", order_col="id", warehouse_code=warehouse_code)
 
 
-def sync_floor_prefix_map() -> str:
+def sync_floor_prefix_map(warehouse_code: str = DEFAULT_WAREHOUSE) -> str:
     """Rebuild FLOOR_PREFIX_MAP in config table from current floor_master rows."""
-    rows = fetch_floor_master()
+    wh = norm_warehouse_code(warehouse_code)
+    rows = fetch_floor_master(wh)
     map_str = build_prefix_map_str(rows)
     if not map_str:
         map_str = DEFAULT_CONFIG["FLOOR_PREFIX_MAP"]
     save_config(
         {"FLOOR_PREFIX_MAP": map_str},
         {"FLOOR_PREFIX_MAP": "Bin prefix to floor mapping (auto-synced from floor_master)"},
+        warehouse_code=wh,
     )
     return map_str
 
 
-def upsert_floor_master(floor: str, prefix: str, notes: str = "", row_id: Optional[int] = None) -> str:
+def upsert_floor_master(
+    floor: str,
+    prefix: str,
+    notes: str = "",
+    row_id: Optional[int] = None,
+    warehouse_code: str = DEFAULT_WAREHOUSE,
+) -> str:
+    wh = norm_warehouse_code(warehouse_code)
     client = get_client()
     payload = {
+        "warehouse_code": wh,
         "floor": clean_str(floor),
         "prefix": clean_str(prefix).upper(),
         "notes": clean_str(notes),
     }
     if row_id is not None:
-        client.table("floor_master").update(payload).eq("id", int(row_id)).execute()
+        client.table("floor_master").update(payload).eq("id", int(row_id)).eq("warehouse_code", wh).execute()
     else:
-        client.table("floor_master").upsert(payload, on_conflict="floor").execute()
-    return sync_floor_prefix_map()
+        client.table("floor_master").upsert(payload, on_conflict="warehouse_code,floor").execute()
+    return sync_floor_prefix_map(wh)
 
 
-def delete_floor_master(row_id: int) -> str:
+def delete_floor_master(row_id: int, warehouse_code: str = DEFAULT_WAREHOUSE) -> str:
+    wh = norm_warehouse_code(warehouse_code)
     client = get_client()
-    client.table("floor_master").delete().eq("id", int(row_id)).execute()
-    return sync_floor_prefix_map()
+    client.table("floor_master").delete().eq("id", int(row_id)).eq("warehouse_code", wh).execute()
+    return sync_floor_prefix_map(wh)
 
 
-def save_floor_master_bulk(rows: List[Dict[str, Any]]) -> str:
-    """Save all Floor Master rows cleanly and sync FLOOR_PREFIX_MAP in config."""
+def save_floor_master_bulk(
+    rows: List[Dict[str, Any]],
+    warehouse_code: str = DEFAULT_WAREHOUSE,
+) -> str:
+    """Save all Floor Master rows for a warehouse cleanly and sync FLOOR_PREFIX_MAP."""
+    wh = norm_warehouse_code(warehouse_code)
     client = get_client()
     cleaned: List[Dict[str, Any]] = []
     seen_floors = set()
@@ -652,24 +851,28 @@ def save_floor_master_bulk(rows: List[Dict[str, Any]]) -> str:
                 "To map multiple prefixes to one floor, enter comma-separated prefixes (e.g. G, L)."
             )
         seen_floors.add(key)
-        cleaned.append({"floor": fl, "prefix": pr, "notes": nt})
+        cleaned.append({"warehouse_code": wh, "floor": fl, "prefix": pr, "notes": nt})
 
-    client.table("floor_master").delete().gte("id", 0).execute()
+    client.table("floor_master").delete().eq("warehouse_code", wh).execute()
     if cleaned:
         client.table("floor_master").insert(cleaned).execute()
-    return sync_floor_prefix_map()
+    return sync_floor_prefix_map(wh)
 
 
 # ---------------------------------------------------------------------------
 # Floor Config (Share %, Rate, Min Qty) CRUD
 # ---------------------------------------------------------------------------
 
-def fetch_floor_config() -> List[Dict[str, Any]]:
-    return fetch_all("floor_config", order_col="id")
+def fetch_floor_config(warehouse_code: str = DEFAULT_WAREHOUSE) -> List[Dict[str, Any]]:
+    return fetch_all("floor_config", order_col="id", warehouse_code=warehouse_code)
 
 
-def save_floor_config_bulk(rows: List[Dict[str, Any]]) -> None:
-    """Save all Floor Share % rule rows cleanly."""
+def save_floor_config_bulk(
+    rows: List[Dict[str, Any]],
+    warehouse_code: str = DEFAULT_WAREHOUSE,
+) -> None:
+    """Save all Floor Share % rule rows cleanly for a warehouse."""
+    wh = norm_warehouse_code(warehouse_code)
     client = get_client()
     cleaned: List[Dict[str, Any]] = []
     seen_floors = set()
@@ -683,6 +886,7 @@ def save_floor_config_bulk(rows: List[Dict[str, Any]]) -> None:
         seen_floors.add(key)
         cleaned.append(
             {
+                "warehouse_code": wh,
                 "floor": fl,
                 "rate": float(clean_num(r.get("rate"), 0.25)),
                 "min_qty": float(clean_num(r.get("min_qty"), 0.0)),
@@ -691,7 +895,7 @@ def save_floor_config_bulk(rows: List[Dict[str, Any]]) -> None:
             }
         )
 
-    client.table("floor_config").delete().gte("id", 0).execute()
+    client.table("floor_config").delete().eq("warehouse_code", wh).execute()
     if cleaned:
         client.table("floor_config").insert(cleaned).execute()
 
@@ -703,9 +907,12 @@ def upsert_floor_config(
     share_pct: float,
     notes: str = "",
     row_id: Optional[int] = None,
+    warehouse_code: str = DEFAULT_WAREHOUSE,
 ) -> None:
+    wh = norm_warehouse_code(warehouse_code)
     client = get_client()
     payload = {
+        "warehouse_code": wh,
         "floor": clean_str(floor),
         "rate": float(rate),
         "min_qty": float(min_qty),
@@ -713,22 +920,23 @@ def upsert_floor_config(
         "notes": clean_str(notes),
     }
     if row_id is not None:
-        client.table("floor_config").update(payload).eq("id", int(row_id)).execute()
+        client.table("floor_config").update(payload).eq("id", int(row_id)).eq("warehouse_code", wh).execute()
     else:
-        client.table("floor_config").upsert(payload, on_conflict="floor").execute()
+        client.table("floor_config").upsert(payload, on_conflict="warehouse_code,floor").execute()
 
 
-def delete_floor_config(row_id: int) -> None:
+def delete_floor_config(row_id: int, warehouse_code: str = DEFAULT_WAREHOUSE) -> None:
+    wh = norm_warehouse_code(warehouse_code)
     client = get_client()
-    client.table("floor_config").delete().eq("id", int(row_id)).execute()
+    client.table("floor_config").delete().eq("id", int(row_id)).eq("warehouse_code", wh).execute()
 
 
 # ---------------------------------------------------------------------------
 # Binner Workforce CRUD
 # ---------------------------------------------------------------------------
 
-def fetch_binner_workforce() -> List[Dict[str, Any]]:
-    return fetch_all("binner_workforce", order_col="id")
+def fetch_binner_workforce(warehouse_code: str = DEFAULT_WAREHOUSE) -> List[Dict[str, Any]]:
+    return fetch_all("binner_workforce", order_col="id", warehouse_code=warehouse_code)
 
 
 def upsert_binner_workforce(
@@ -736,40 +944,49 @@ def upsert_binner_workforce(
     binner_name: str,
     notes: str = "",
     row_id: Optional[int] = None,
+    warehouse_code: str = DEFAULT_WAREHOUSE,
 ) -> None:
+    wh = norm_warehouse_code(warehouse_code)
     client = get_client()
     payload = {
+        "warehouse_code": wh,
         "floor": clean_str(floor),
         "binner_name": clean_str(binner_name),
         "notes": clean_str(notes),
     }
     if row_id is not None:
-        client.table("binner_workforce").update(payload).eq("id", int(row_id)).execute()
+        client.table("binner_workforce").update(payload).eq("id", int(row_id)).eq("warehouse_code", wh).execute()
     else:
         client.table("binner_workforce").insert(payload).execute()
 
 
-def delete_binner_workforce(row_id: int) -> None:
+def delete_binner_workforce(row_id: int, warehouse_code: str = DEFAULT_WAREHOUSE) -> None:
+    wh = norm_warehouse_code(warehouse_code)
     client = get_client()
-    client.table("binner_workforce").delete().eq("id", int(row_id)).execute()
+    client.table("binner_workforce").delete().eq("id", int(row_id)).eq("warehouse_code", wh).execute()
 
 
 # ---------------------------------------------------------------------------
 # Unmapped Parts & Prefix Fixer Helpers
 # ---------------------------------------------------------------------------
 
-def assign_prefix_to_floor(prefix: str, floor_name: str) -> str:
+def assign_prefix_to_floor(
+    prefix: str,
+    floor_name: str,
+    warehouse_code: str = DEFAULT_WAREHOUSE,
+) -> str:
     """
     Append a bin prefix to an existing floor_master row (comma-separated)
-    or create a new floor_master row if floor_name does not exist yet.
+    or create a new floor_master row for that warehouse.
     Automatically syncs FLOOR_PREFIX_MAP in config.
     """
+    wh = norm_warehouse_code(warehouse_code)
     pref = clean_str(prefix).upper()
     fl = clean_str(floor_name)
     if not pref or not fl:
         raise ValueError("Both prefix and floor name are required.")
 
-    rows = fetch_floor_master()
+    rows = fetch_floor_master(wh)
     client = get_client()
     match = next((r for r in rows if clean_str(r.get("floor")).lower() == fl.lower()), None)
     if match:
@@ -782,24 +999,28 @@ def assign_prefix_to_floor(prefix: str, floor_name: str) -> str:
             existing_prefs.append(pref)
             client.table("floor_master").update(
                 {"prefix": ", ".join(existing_prefs)}
-            ).eq("id", int(match["id"])).execute()
+            ).eq("id", int(match["id"])).eq("warehouse_code", wh).execute()
     else:
         client.table("floor_master").insert(
-            {"floor": fl, "prefix": pref, "notes": f"Added from Unmapped Fixer"}
+            {"warehouse_code": wh, "floor": fl, "prefix": pref, "notes": "Added from Unmapped Fixer"}
         ).execute()
 
-    return sync_floor_prefix_map()
+    return sync_floor_prefix_map(wh)
 
 
-def upsert_stock_bins_bulk(updates: List[Dict[str, str]]) -> Tuple[int, int]:
+def upsert_stock_bins_bulk(
+    updates: List[Dict[str, str]],
+    warehouse_code: str = DEFAULT_WAREHOUSE,
+) -> Tuple[int, int]:
     """
-    Update existing stock_data rows matching part_num (case/whitespace-insensitive)
+    Update existing stock_data rows matching part_num (within warehouse_code)
     or insert new rows for parts missing from stock_data.
 
     Returns (updated_count, inserted_count).
     """
     from engine import norm_key
 
+    wh = norm_warehouse_code(warehouse_code)
     cleaned: Dict[str, Tuple[str, str]] = {}
     for rec in updates:
         p_raw = clean_str(rec.get("part_no") or rec.get("part_num"))
@@ -812,8 +1033,7 @@ def upsert_stock_bins_bulk(updates: List[Dict[str, str]]) -> Tuple[int, int]:
         return 0, 0
 
     client = get_client()
-    # Fetch id + part_num from stock_data in parallel for accurate update vs insert
-    existing_rows = fetch_all("stock_data", order_col="id", select_cols="id,part_num")
+    existing_rows = fetch_all("stock_data", order_col="id", select_cols="id,part_num", warehouse_code=wh)
     existing_by_key: Dict[str, List[int]] = {}
     for r in existing_rows:
         ek = norm_key(r.get("part_num"))
@@ -827,11 +1047,12 @@ def upsert_stock_bins_bulk(updates: List[Dict[str, str]]) -> Tuple[int, int]:
         ids = existing_by_key.get(pk)
         if ids:
             for row_id in ids:
-                client.table("stock_data").update({"bin_location": bin_loc}).eq("id", row_id).execute()
+                client.table("stock_data").update({"bin_location": bin_loc}).eq("id", row_id).eq("warehouse_code", wh).execute()
                 updated += 1
         else:
             to_insert.append(
                 {
+                    "warehouse_code": wh,
                     "part_num": part_display,
                     "root_part_num": None,
                     "bin_location": bin_loc,

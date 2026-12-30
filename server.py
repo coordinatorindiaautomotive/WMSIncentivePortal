@@ -53,48 +53,84 @@ BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
 # ---------------------------------------------------------------------------
-# Thread-Safe In-Memory Cache (Huge facts: 30 min | Master: 5 min | Payloads)
+# Thread-Safe Per-Warehouse In-Memory Cache (Facts: 30m | Master: 5m | Payloads)
 # ---------------------------------------------------------------------------
 
 _CACHE_LOCK = threading.Lock()
-_CACHE: Dict[str, Any] = {
-    "facts": None,
-    "facts_ts": 0.0,
-    "facts_ver": 0,
-    "stock_index": None,
-    "master": None,
-    "master_ts": 0.0,
-    "master_ver": 0,
-    "counts": None,
-    "counts_ts": 0.0,
-    "payloads": {},  # (from_date, to_date, facts_ver, master_ver) -> dict
-}
+_WH_LIST_CACHE: Dict[str, Any] = {"rows": None, "ts": 0.0}
+_WH_CACHES: Dict[str, Dict[str, Any]] = {}
 
 FACTS_TTL = 1800.0   # 30 minutes
 MASTER_TTL = 300.0   # 5 minutes (all admin/config edits invalidate immediately)
 COUNTS_TTL = 120.0   # 2 minutes
+WH_LIST_TTL = 300.0  # 5 minutes
 
 
-def _invalidate_all() -> None:
+def _get_wh_bucket(wh: str) -> Dict[str, Any]:
+    key = db.norm_warehouse_code(wh)
+    bucket = _WH_CACHES.get(key)
+    if bucket is None:
+        bucket = {
+            "facts": None,
+            "facts_ts": 0.0,
+            "facts_ver": 0,
+            "stock_index": None,
+            "master": None,
+            "master_ts": 0.0,
+            "master_ver": 0,
+            "counts": None,
+            "counts_ts": 0.0,
+            "payloads": {},
+        }
+        _WH_CACHES[key] = bucket
+    return bucket
+
+
+def _invalidate_wh_list() -> None:
     with _CACHE_LOCK:
-        _CACHE["facts"] = None
-        _CACHE["facts_ts"] = 0.0
-        _CACHE["facts_ver"] += 1
-        _CACHE["stock_index"] = None
-        _CACHE["master"] = None
-        _CACHE["master_ts"] = 0.0
-        _CACHE["master_ver"] += 1
-        _CACHE["counts"] = None
-        _CACHE["counts_ts"] = 0.0
-        _CACHE["payloads"].clear()
+        _WH_LIST_CACHE["rows"] = None
+        _WH_LIST_CACHE["ts"] = 0.0
 
 
-def _invalidate_master() -> None:
+def _invalidate_all(warehouse_code: Optional[str] = None) -> None:
     with _CACHE_LOCK:
-        _CACHE["master"] = None
-        _CACHE["master_ts"] = 0.0
-        _CACHE["master_ver"] += 1
-        _CACHE["payloads"].clear()
+        targets = [db.norm_warehouse_code(warehouse_code)] if warehouse_code else list(_WH_CACHES.keys())
+        for wh in targets:
+            c = _get_wh_bucket(wh)
+            c["facts"] = None
+            c["facts_ts"] = 0.0
+            c["facts_ver"] += 1
+            c["stock_index"] = None
+            c["master"] = None
+            c["master_ts"] = 0.0
+            c["master_ver"] += 1
+            c["counts"] = None
+            c["counts_ts"] = 0.0
+            c["payloads"].clear()
+
+
+def _invalidate_master(warehouse_code: str) -> None:
+    with _CACHE_LOCK:
+        c = _get_wh_bucket(warehouse_code)
+        c["master"] = None
+        c["master_ts"] = 0.0
+        c["master_ver"] += 1
+        c["payloads"].clear()
+
+
+def _get_warehouses(force: bool = False) -> List[Dict[str, Any]]:
+    now = time.time()
+    with _CACHE_LOCK:
+        if not force and _WH_LIST_CACHE["rows"] is not None and (now - _WH_LIST_CACHE["ts"]) < WH_LIST_TTL:
+            return _WH_LIST_CACHE["rows"]
+    try:
+        rows = db.fetch_warehouses()
+    except Exception:
+        rows = [{"id": 1, "code": db.DEFAULT_WAREHOUSE, "name": "Main Warehouse", "location": "", "is_active": True, "notes": ""}]
+    with _CACHE_LOCK:
+        _WH_LIST_CACHE["rows"] = rows
+        _WH_LIST_CACHE["ts"] = time.time()
+    return rows
 
 
 def _filter_active_bill_df(raw_df: pd.DataFrame, bill_df: pd.DataFrame) -> pd.DataFrame:
@@ -129,19 +165,20 @@ def _filter_active_bill_df(raw_df: pd.DataFrame, bill_df: pd.DataFrame) -> pd.Da
     return bill_df.loc[keep_mask].reset_index(drop=True)
 
 
-def _get_facts(force: bool = False) -> Dict[str, Any]:
+def _get_facts(warehouse_code: str = db.DEFAULT_WAREHOUSE, force: bool = False) -> Dict[str, Any]:
+    wh = db.norm_warehouse_code(warehouse_code)
     now = time.time()
     with _CACHE_LOCK:
-        if not force and _CACHE["facts"] is not None and (now - _CACHE["facts_ts"]) < FACTS_TTL:
-            return _CACHE["facts"]
+        c = _get_wh_bucket(wh)
+        if not force and c["facts"] is not None and (now - c["facts_ts"]) < FACTS_TTL:
+            return c["facts"]
 
     db.get_client()
-    # Fetch raw_data, stock_transfer, stock_data first (small), and bill_data alongside
     with ThreadPoolExecutor(max_workers=4) as pool:
-        f_raw = pool.submit(db.fetch_dataframe, "raw_data", 1000, True)
-        f_bill = pool.submit(db.fetch_dataframe, "bill_data", 1000, True)
-        f_trf = pool.submit(db.fetch_dataframe, "stock_transfer", 1000, True)
-        f_stk = pool.submit(db.fetch_dataframe, "stock_data", 1000, True)
+        f_raw = pool.submit(db.fetch_dataframe, "raw_data", 1000, True, wh)
+        f_bill = pool.submit(db.fetch_dataframe, "bill_data", 1000, True, wh)
+        f_trf = pool.submit(db.fetch_dataframe, "stock_transfer", 1000, True, wh)
+        f_stk = pool.submit(db.fetch_dataframe, "stock_data", 1000, True, wh)
         raw_df = f_raw.result()
         bill_df = f_bill.result()
         transfer_df = f_trf.result()
@@ -159,44 +196,50 @@ def _get_facts(force: bool = False) -> Dict[str, Any]:
     }
 
     with _CACHE_LOCK:
-        _CACHE["facts"] = facts
-        _CACHE["facts_ts"] = time.time()
-        _CACHE["facts_ver"] += 1
-        _CACHE["stock_index"] = stock_idx
-        _CACHE["counts"] = {
+        c = _get_wh_bucket(wh)
+        c["facts"] = facts
+        c["facts_ts"] = time.time()
+        c["facts_ver"] += 1
+        c["stock_index"] = stock_idx
+        c["counts"] = {
             "raw_data": int(len(raw_df)),
             "bill_data": int(len(bill_df)),
             "stock_transfer": int(len(transfer_df)),
             "stock_data": int(len(stock_df)),
         }
-        _CACHE["counts_ts"] = time.time()
-        _CACHE["payloads"].clear()
+        c["counts_ts"] = time.time()
+        c["payloads"].clear()
     return facts
 
 
-def _get_stock_index() -> Dict[str, str]:
+def _get_stock_index(warehouse_code: str = db.DEFAULT_WAREHOUSE) -> Dict[str, str]:
+    wh = db.norm_warehouse_code(warehouse_code)
     with _CACHE_LOCK:
-        if _CACHE["stock_index"] is not None:
-            return _CACHE["stock_index"]
-    facts = _get_facts()
+        c = _get_wh_bucket(wh)
+        if c["stock_index"] is not None:
+            return c["stock_index"]
+    facts = _get_facts(wh)
     with _CACHE_LOCK:
-        if _CACHE["stock_index"] is None:
-            _CACHE["stock_index"] = build_stock_index(facts["stock_df"])
-        return _CACHE["stock_index"]
+        c = _get_wh_bucket(wh)
+        if c["stock_index"] is None:
+            c["stock_index"] = build_stock_index(facts["stock_df"])
+        return c["stock_index"]
 
 
-def _get_master(force: bool = False) -> Dict[str, Any]:
+def _get_master(warehouse_code: str = db.DEFAULT_WAREHOUSE, force: bool = False) -> Dict[str, Any]:
+    wh = db.norm_warehouse_code(warehouse_code)
     now = time.time()
     with _CACHE_LOCK:
-        if not force and _CACHE["master"] is not None and (now - _CACHE["master_ts"]) < MASTER_TTL:
-            return _CACHE["master"]
+        c = _get_wh_bucket(wh)
+        if not force and c["master"] is not None and (now - c["master_ts"]) < MASTER_TTL:
+            return c["master"]
 
     db.get_client()
     with ThreadPoolExecutor(max_workers=4) as pool:
-        f_cfg = pool.submit(db.fetch_config)
-        f_fc = pool.submit(db.fetch_floor_config)
-        f_fm = pool.submit(db.fetch_floor_master)
-        f_bw = pool.submit(db.fetch_binner_workforce)
+        f_cfg = pool.submit(db.fetch_config, wh)
+        f_fc = pool.submit(db.fetch_floor_config, wh)
+        f_fm = pool.submit(db.fetch_floor_master, wh)
+        f_bw = pool.submit(db.fetch_binner_workforce, wh)
         master = {
             "config_rows": f_cfg.result(),
             "floor_config": f_fc.result(),
@@ -204,38 +247,52 @@ def _get_master(force: bool = False) -> Dict[str, Any]:
             "binner_workforce": f_bw.result(),
         }
     with _CACHE_LOCK:
-        _CACHE["master"] = master
-        _CACHE["master_ts"] = time.time()
-        _CACHE["master_ver"] += 1
-        _CACHE["payloads"].clear()
+        c = _get_wh_bucket(wh)
+        c["master"] = master
+        c["master_ts"] = time.time()
+        c["master_ver"] += 1
+        c["payloads"].clear()
     return master
 
 
-def _get_counts() -> Dict[str, int]:
+def _get_counts(warehouse_code: str = db.DEFAULT_WAREHOUSE) -> Dict[str, int]:
+    wh = db.norm_warehouse_code(warehouse_code)
     now = time.time()
     with _CACHE_LOCK:
-        if _CACHE["counts"] is not None and (now - _CACHE["counts_ts"]) < COUNTS_TTL:
-            return _CACHE["counts"]
-    counts = db.get_all_counts()
+        c = _get_wh_bucket(wh)
+        if c["counts"] is not None and (now - c["counts_ts"]) < COUNTS_TTL:
+            return c["counts"]
+    counts = db.get_all_counts(wh)
     with _CACHE_LOCK:
-        _CACHE["counts"] = counts
-        _CACHE["counts_ts"] = time.time()
+        c = _get_wh_bucket(wh)
+        c["counts"] = counts
+        c["counts_ts"] = time.time()
     return counts
 
 
-def _compute_payload(from_date: str = "", to_date: str = "", force: bool = False) -> Dict[str, Any]:
+def _compute_payload(
+    warehouse_code: str = db.DEFAULT_WAREHOUSE,
+    from_date: str = "",
+    to_date: str = "",
+    force: bool = False,
+) -> Dict[str, Any]:
     t0 = time.perf_counter()
-    facts = _get_facts(force=force)
-    master = _get_master(force=force)
+    wh = db.norm_warehouse_code(warehouse_code)
+    warehouses = _get_warehouses(force=force)
+    facts = _get_facts(wh, force=force)
+    master = _get_master(wh, force=force)
 
     with _CACHE_LOCK:
-        cache_key = (from_date, to_date, _CACHE["facts_ver"], _CACHE["master_ver"])
-        if not force and cache_key in _CACHE["payloads"]:
-            cached = dict(_CACHE["payloads"][cache_key])
+        c = _get_wh_bucket(wh)
+        cache_key = (from_date, to_date, c["facts_ver"], c["master_ver"])
+        if not force and cache_key in c["payloads"]:
+            cached = dict(c["payloads"][cache_key])
+            cached["warehouses"] = warehouses
+            cached["warehouse"] = wh
             cached["loadMs"] = max(1, int((time.perf_counter() - t0) * 1000))
             return cached
 
-    stock_idx = _get_stock_index()
+    stock_idx = _get_stock_index(wh)
 
     cfg = parse_config(master["config_rows"])
     parsed_rows, dq = parse_raw(
@@ -266,7 +323,7 @@ def _compute_payload(from_date: str = "", to_date: str = "", force: bool = False
         floor_master_rows=master["floor_master"],
         stock_index=stock_idx,
     )
-    counts = _get_counts()
+    counts = _get_counts(wh)
 
     dates = sorted(dt["date"] for dt in results["daily_totals"])
     date_min = dates[0] if dates else ""
@@ -275,6 +332,8 @@ def _compute_payload(from_date: str = "", to_date: str = "", force: bool = False
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
 
     payload = {
+        "warehouse": wh,
+        "warehouses": warehouses,
         "empty": bool(facts["raw_df"].empty),
         "loadMs": elapsed_ms,
         "dateRange": {"from": date_min, "to": date_max},
@@ -304,16 +363,17 @@ def _compute_payload(from_date: str = "", to_date: str = "", force: bool = False
     }
 
     with _CACHE_LOCK:
-        if len(_CACHE["payloads"]) > 16:
-            _CACHE["payloads"].clear()
-        _CACHE["payloads"][cache_key] = payload
+        c = _get_wh_bucket(wh)
+        if len(c["payloads"]) > 12:
+            c["payloads"].clear()
+        c["payloads"][cache_key] = payload
     return payload
 
 
 def _warm_cache_bg() -> None:
     try:
         if db.is_configured():
-            _compute_payload()
+            _compute_payload(db.DEFAULT_WAREHOUSE)
     except Exception:
         pass
 
@@ -449,6 +509,20 @@ def _apply_api_filters(
 # Request Models
 # ---------------------------------------------------------------------------
 
+class WarehouseCreateReq(BaseModel):
+    code: str
+    name: str
+    location: str = ""
+    notes: str = ""
+
+
+class WarehouseUpdateReq(BaseModel):
+    name: str
+    location: str = ""
+    notes: str = ""
+    is_active: bool = True
+
+
 class PrefixMapReq(BaseModel):
     prefix: str
     floor: str
@@ -481,7 +555,7 @@ def serve_index():
 @app.get("/healthz")
 def healthz():
     with _CACHE_LOCK:
-        warmed = _CACHE["facts"] is not None
+        warmed = any(c["facts"] is not None for c in _WH_CACHES.values())
     return {"ok": True, "warmed": warmed}
 
 
@@ -492,30 +566,105 @@ def api_health():
 
 
 # ---------------------------------------------------------------------------
+# Routes: Multi-Warehouse Registry
+# ---------------------------------------------------------------------------
+
+@app.get("/api/warehouses")
+def api_list_warehouses(force: bool = Query(default=False)):
+    try:
+        return {"warehouses": _get_warehouses(force=force)}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/warehouses")
+def api_create_warehouse(req: WarehouseCreateReq):
+    try:
+        created = db.create_warehouse(
+            code=req.code,
+            name=req.name,
+            location=req.location,
+            notes=req.notes,
+        )
+        _invalidate_wh_list()
+        _invalidate_all(created.get("code"))
+        return {"ok": True, "warehouse": created, "warehouses": _get_warehouses(force=True)}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.put("/api/warehouses/{code}")
+def api_update_warehouse(code: str, req: WarehouseUpdateReq):
+    try:
+        updated = db.update_warehouse(
+            code=code,
+            name=req.name,
+            location=req.location,
+            notes=req.notes,
+            is_active=req.is_active,
+        )
+        _invalidate_wh_list()
+        return {"ok": True, "warehouse": updated, "warehouses": _get_warehouses(force=True)}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/warehouses/{code}")
+def api_delete_warehouse(code: str):
+    try:
+        wh = db.norm_warehouse_code(code)
+        db.delete_warehouse(wh)
+        _invalidate_wh_list()
+        with _CACHE_LOCK:
+            _WH_CACHES.pop(wh, None)
+        return {"ok": True, "warehouses": _get_warehouses(force=True)}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# ---------------------------------------------------------------------------
 # Routes: Data & Refresh
 # ---------------------------------------------------------------------------
 
 @app.get("/api/data")
 def api_data(
+    warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
     from_date: str = Query(default=""),
     to_date: str = Query(default=""),
 ):
     if not db.is_configured():
         raise HTTPException(status_code=503, detail="Supabase credentials not configured in .env")
     try:
-        return JSONResponse(_compute_payload(from_date=from_date, to_date=to_date, force=False))
+        return JSONResponse(
+            _compute_payload(
+                warehouse_code=warehouse,
+                from_date=from_date,
+                to_date=to_date,
+                force=False,
+            )
+        )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.post("/api/refresh")
 def api_refresh(
+    warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
     from_date: str = Query(default=""),
     to_date: str = Query(default=""),
 ):
-    _invalidate_all()
+    wh = db.norm_warehouse_code(warehouse)
+    _invalidate_all(wh)
+    _invalidate_wh_list()
     try:
-        return JSONResponse(_compute_payload(from_date=from_date, to_date=to_date, force=True))
+        return JSONResponse(
+            _compute_payload(
+                warehouse_code=wh,
+                from_date=from_date,
+                to_date=to_date,
+                force=True,
+            )
+        )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -526,6 +675,7 @@ def api_refresh(
 
 @app.get("/api/export")
 def api_export(
+    warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
     from_date: str = Query(default=""),
     to_date: str = Query(default=""),
     month: str = Query(default=""),
@@ -536,19 +686,21 @@ def api_export(
     sheet: str = Query(default="all"),
 ):
     try:
-        payload = _compute_payload(from_date=from_date, to_date=to_date)
+        wh = db.norm_warehouse_code(warehouse)
+        payload = _compute_payload(warehouse_code=wh, from_date=from_date, to_date=to_date)
         flt = _apply_api_filters(payload, month=month, role=role, floor=floor, status=status, q=q)
+        wh_name = next((w["name"] for w in payload.get("warehouses", []) if w["code"] == wh), wh)
 
         if month:
-            p_label = f"Month {month}"
+            p_label = f"{wh_name} • Month {month}"
         elif from_date and to_date:
-            p_label = f"{from_date} to {to_date}"
+            p_label = f"{wh_name} • {from_date} to {to_date}"
         elif from_date:
-            p_label = f"From {from_date}"
+            p_label = f"{wh_name} • From {from_date}"
         elif to_date:
-            p_label = f"Up to {to_date}"
+            p_label = f"{wh_name} • Up to {to_date}"
         else:
-            p_label = "All Dates"
+            p_label = f"{wh_name} • All Dates"
 
         if sheet == "all":
             xlsx_bytes = build_full_workbook(
@@ -562,7 +714,7 @@ def api_export(
                 binner_split_summary=flt["binner_split_summary"],
                 cfg=payload["cfg"],
             )
-            fname = f"IA_Incentive_Report_{datetime.now().strftime('%Y%m%d')}.xlsx"
+            fname = f"IA_{wh}_Incentive_Report_{datetime.now().strftime('%Y%m%d')}.xlsx"
         elif sheet in ("Picker", "Checker", "Helper", "Binner"):
             rows = [r for r in flt["monthly_rows"] if r["role"] == sheet]
             xlsx_bytes = build_single_sheet_excel(
@@ -572,7 +724,7 @@ def api_export(
                 col_specs=ROLE_MONTHLY_COLS,
                 rows=rows,
             )
-            fname = f"IA_{sheet}s_{datetime.now().strftime('%Y%m%d')}.xlsx"
+            fname = f"IA_{wh}_{sheet}s_{datetime.now().strftime('%Y%m%d')}.xlsx"
         elif sheet == "near":
             xlsx_bytes = build_single_sheet_excel(
                 sheet_name="Near Miss",
@@ -582,7 +734,7 @@ def api_export(
                 rows=flt["near_miss"],
                 skip_subtotal_keys=("gap_ff_pct",),
             )
-            fname = f"IA_Near_Miss_{datetime.now().strftime('%Y%m%d')}.xlsx"
+            fname = f"IA_{wh}_Near_Miss_{datetime.now().strftime('%Y%m%d')}.xlsx"
         elif sheet == "floor_days":
             xlsx_bytes = build_single_sheet_excel(
                 sheet_name="Day & Floor Status",
@@ -592,7 +744,7 @@ def api_export(
                 rows=flt["day_floor_status"],
                 skip_subtotal_keys=("rate", "min_qty", "binners_count", "wms_pick", "wms_billed"),
             )
-            fname = f"IA_Day_Floor_Status_{datetime.now().strftime('%Y%m%d')}.xlsx"
+            fname = f"IA_{wh}_Day_Floor_Status_{datetime.now().strftime('%Y%m%d')}.xlsx"
         elif sheet == "floor_pool":
             xlsx_bytes = build_single_sheet_excel(
                 sheet_name="Floor Pool",
@@ -602,7 +754,7 @@ def api_export(
                 rows=flt["floor_pool_summary"],
                 skip_subtotal_keys=("rate", "min_qty", "share_pct", "working_days", "elig_days"),
             )
-            fname = f"IA_Floor_Pool_{datetime.now().strftime('%Y%m%d')}.xlsx"
+            fname = f"IA_{wh}_Floor_Pool_{datetime.now().strftime('%Y%m%d')}.xlsx"
         elif sheet == "binner_split":
             xlsx_bytes = build_single_sheet_excel(
                 sheet_name="Binner Split",
@@ -612,7 +764,7 @@ def api_export(
                 rows=flt["binner_split_summary"],
                 skip_subtotal_keys=("days", "elig_days"),
             )
-            fname = f"IA_Binner_Split_{datetime.now().strftime('%Y%m%d')}.xlsx"
+            fname = f"IA_{wh}_Binner_Split_{datetime.now().strftime('%Y%m%d')}.xlsx"
         elif sheet == "unmapped":
             um_cols = [
                 ("Part No", "part_no", "text", 22),
@@ -629,7 +781,7 @@ def api_export(
                 rows=payload["unmapped"]["unmapped_parts"],
                 skip_subtotal_keys=("bill_count",),
             )
-            fname = f"IA_Unmapped_Parts_{datetime.now().strftime('%Y%m%d')}.xlsx"
+            fname = f"IA_{wh}_Unmapped_Parts_{datetime.now().strftime('%Y%m%d')}.xlsx"
         else:
             raise HTTPException(status_code=400, detail=f"Unknown export sheet: {sheet}")
 
@@ -649,55 +801,76 @@ def api_export(
 # ---------------------------------------------------------------------------
 
 @app.post("/api/config")
-def api_save_config(updates: Dict[str, Any]):
+def api_save_config(
+    updates: Dict[str, Any],
+    warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
+):
     try:
-        db.save_config(updates)
-        _invalidate_master()
+        wh = db.norm_warehouse_code(warehouse)
+        db.save_config(updates, warehouse_code=wh)
+        _invalidate_master(wh)
         return {"ok": True}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/floor-master")
-def api_save_floor_master(rows: List[Dict[str, Any]]):
+def api_save_floor_master(
+    rows: List[Dict[str, Any]],
+    warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
+):
     try:
-        synced = db.save_floor_master_bulk(rows)
-        _invalidate_master()
+        wh = db.norm_warehouse_code(warehouse)
+        synced = db.save_floor_master_bulk(rows, warehouse_code=wh)
+        _invalidate_master(wh)
         return {"ok": True, "synced": synced}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/floor-shares")
-def api_save_floor_shares(rows: List[Dict[str, Any]]):
+def api_save_floor_shares(
+    rows: List[Dict[str, Any]],
+    warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
+):
     try:
-        db.save_floor_config_bulk(rows)
-        _invalidate_master()
+        wh = db.norm_warehouse_code(warehouse)
+        db.save_floor_config_bulk(rows, warehouse_code=wh)
+        _invalidate_master(wh)
         return {"ok": True}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/binners")
-def api_upsert_binner(item: BinnerItem):
+def api_upsert_binner(
+    item: BinnerItem,
+    warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
+):
     try:
+        wh = db.norm_warehouse_code(warehouse)
         db.upsert_binner_workforce(
             floor=item.floor,
             binner_name=item.binner_name,
             notes=item.notes,
             row_id=item.id,
+            warehouse_code=wh,
         )
-        _invalidate_master()
+        _invalidate_master(wh)
         return {"ok": True}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.delete("/api/binners/{row_id}")
-def api_delete_binner(row_id: int):
+def api_delete_binner(
+    row_id: int,
+    warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
+):
     try:
-        db.delete_binner_workforce(int(row_id))
-        _invalidate_master()
+        wh = db.norm_warehouse_code(warehouse)
+        db.delete_binner_workforce(int(row_id), warehouse_code=wh)
+        _invalidate_master(wh)
         return {"ok": True}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -708,28 +881,40 @@ def api_delete_binner(row_id: int):
 # ---------------------------------------------------------------------------
 
 @app.post("/api/unmapped/prefix")
-def api_map_prefix(req: PrefixMapReq):
+def api_map_prefix(
+    req: PrefixMapReq,
+    warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
+):
     try:
-        synced = db.assign_prefix_to_floor(req.prefix, req.floor)
-        _invalidate_master()
+        wh = db.norm_warehouse_code(warehouse)
+        synced = db.assign_prefix_to_floor(req.prefix, req.floor, warehouse_code=wh)
+        _invalidate_master(wh)
         return {"ok": True, "synced": synced}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/unmapped/bins")
-def api_fix_bins(items: List[BinFixItem]):
+def api_fix_bins(
+    items: List[BinFixItem],
+    warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
+):
     try:
-        upd, ins = db.upsert_stock_bins_bulk([i.model_dump() for i in items])
-        _invalidate_all()
+        wh = db.norm_warehouse_code(warehouse)
+        upd, ins = db.upsert_stock_bins_bulk([i.model_dump() for i in items], warehouse_code=wh)
+        _invalidate_all(wh)
         return {"ok": True, "updated": upd, "inserted": ins}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/unmapped/upload")
-async def api_upload_bin_fixes(file: UploadFile = File(...)):
+async def api_upload_bin_fixes(
+    file: UploadFile = File(...),
+    warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
+):
     try:
+        wh = db.norm_warehouse_code(warehouse)
         content = await file.read()
 
         class _MemFile:
@@ -755,15 +940,15 @@ async def api_upload_bin_fixes(file: UploadFile = File(...)):
             if ps and bs:
                 updates.append({"part_no": ps, "bin_location": bs})
 
-        upd, ins = db.upsert_stock_bins_bulk(updates)
-        _invalidate_all()
+        upd, ins = db.upsert_stock_bins_bulk(updates, warehouse_code=wh)
+        _invalidate_all(wh)
         return {"ok": True, "found": len(updates), "updated": upd, "inserted": ins}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
 # ---------------------------------------------------------------------------
-# Routes: 4-File Chunked Bulk Uploader
+# Routes: 4-File Chunked Bulk Uploader (per warehouse!)
 # ---------------------------------------------------------------------------
 
 class UploadChunkReq(BaseModel):
@@ -771,6 +956,7 @@ class UploadChunkReq(BaseModel):
     rows: List[List[Any]]
     is_first: bool = False
     is_last: bool = False
+    warehouse: Optional[str] = None
 
 
 def _map_df_for_table(table_name: str, df: pd.DataFrame):
@@ -795,28 +981,33 @@ def _map_df_for_table(table_name: str, df: pd.DataFrame):
 
 
 @app.post("/api/upload-chunk/{table_name}")
-def api_upload_chunk(table_name: str, req: UploadChunkReq):
+def api_upload_chunk(
+    table_name: str,
+    req: UploadChunkReq,
+    warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
+):
     """
-    Fast, timeout-proof chunked upload endpoint.
-    Browser parses Excel/CSV via SheetJS and streams 2,000-row JSON chunks here.
-    Validates headers BEFORE clearing existing table rows on is_first=True.
+    Fast, timeout-proof chunked upload endpoint scoped strictly to a warehouse.
+    Validates headers BEFORE clearing existing warehouse rows on is_first=True.
     """
     if table_name not in ("raw_data", "bill_data", "stock_transfer", "stock_data"):
         raise HTTPException(status_code=400, detail=f"Invalid table name: {table_name}")
     try:
+        wh = db.norm_warehouse_code(req.warehouse or warehouse)
         df = pd.DataFrame(req.rows, columns=req.headers) if req.rows else pd.DataFrame(columns=req.headers)
         records, warnings = _map_df_for_table(table_name, df)
 
         if req.is_first:
-            db.clear_table(table_name)
+            db.clear_table(table_name, warehouse_code=wh)
 
-        inserted = db.insert_chunk(table_name, records)
+        inserted = db.insert_chunk(table_name, records, warehouse_code=wh)
 
         if req.is_last:
-            _invalidate_all()
+            _invalidate_all(wh)
 
         return {
             "ok": True,
+            "warehouse": wh,
             "table": table_name,
             "inserted": inserted,
             "warnings": warnings,
@@ -826,10 +1017,15 @@ def api_upload_chunk(table_name: str, req: UploadChunkReq):
 
 
 @app.post("/api/upload/{table_name}")
-async def api_upload_table(table_name: str, file: UploadFile = File(...)):
+async def api_upload_table(
+    table_name: str,
+    file: UploadFile = File(...),
+    warehouse: str = Query(default=db.DEFAULT_WAREHOUSE),
+):
     if table_name not in ("raw_data", "bill_data", "stock_transfer", "stock_data"):
         raise HTTPException(status_code=400, detail=f"Invalid table name: {table_name}")
     try:
+        wh = db.norm_warehouse_code(warehouse)
         content = await file.read()
 
         class _MemFile:
@@ -844,9 +1040,9 @@ async def api_upload_table(table_name: str, file: UploadFile = File(...)):
         df = db.read_uploaded_file(_MemFile(file.filename or "upload.xlsx", content))
         records, warnings = _map_df_for_table(table_name, df)
 
-        inserted = db.replace_table(table_name, records, chunk_size=2000)
-        _invalidate_all()
-        return {"ok": True, "table": table_name, "inserted": inserted, "warnings": warnings}
+        inserted = db.replace_table(table_name, records, chunk_size=2000, warehouse_code=wh)
+        _invalidate_all(wh)
+        return {"ok": True, "warehouse": wh, "table": table_name, "inserted": inserted, "warnings": warnings}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
