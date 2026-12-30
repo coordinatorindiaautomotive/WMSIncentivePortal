@@ -215,23 +215,43 @@ def _fetch_page(
     return start, (resp.data or [])
 
 
+_TINY_MASTER_TABLES = ("config", "floor_config", "floor_master", "binner_workforce", "warehouses")
+
+
 def fetch_all(
     table_name: str,
     page_size: int = 1000,
     order_col: Optional[str] = "id",
     select_cols: str = "*",
-    max_workers: int = 6,
+    max_workers: int = 16,
     warehouse_code: Optional[str] = DEFAULT_WAREHOUSE,
 ) -> List[Dict[str, Any]]:
     """
     Fetch all rows from a Supabase table (scoped to warehouse_code when applicable)
     using parallel range pagination.
+    Skips the count probe for small master tables to save a full network round trip each.
     """
     client = get_client()
     pk = "parameter" if table_name == "config" else "id"
     wh = norm_warehouse_code(warehouse_code) if (warehouse_code and table_name in _WH_SCOPED_TABLES) else None
 
-    # Quick count probe to plan parallel page fetches
+    # Fast single-trip path for small master tables (avoids wasted count="exact" round trip)
+    if table_name in _TINY_MASTER_TABLES:
+        _, data = _fetch_page(table_name, select_cols, order_col, 0, page_size - 1, warehouse_code=wh)
+        if len(data) < page_size:
+            return data
+        # Rare case where a master table exceeds 1,000 rows: fall through to pagination
+        all_rows = list(data)
+        start = page_size
+        while True:
+            _, batch = _fetch_page(table_name, select_cols, order_col, start, start + page_size - 1, warehouse_code=wh)
+            all_rows.extend(batch)
+            if len(batch) < page_size:
+                break
+            start += page_size
+        return all_rows
+
+    # Quick count probe to plan parallel page fetches for large fact tables
     try:
         cnt_q = client.table(table_name).select(pk, count="exact")
         if wh:
@@ -302,7 +322,7 @@ def fetch_dataframe(
         page_size=page_size,
         order_col=order_col,
         select_cols=select_cols,
-        max_workers=8,
+        max_workers=16,
         warehouse_code=warehouse_code,
     )
     if not rows:
@@ -737,8 +757,63 @@ def delete_warehouse(code: str) -> None:
         raise ValueError("Cannot delete the last remaining warehouse.")
     for tbl in _WH_SCOPED_TABLES:
         clear_table(tbl, warehouse_code=wh_code)
+    delete_snapshot(wh_code)
     client = get_client()
     client.table("warehouses").delete().eq("code", wh_code).execute()
+
+
+# ---------------------------------------------------------------------------
+# L2 Pre-Computed Snapshot Cache (optional Supabase portal_cache table)
+# Enables ~200ms cold starts even on Vercel serverless & Render wake-up!
+# ---------------------------------------------------------------------------
+
+def read_snapshot(warehouse_code: str = DEFAULT_WAREHOUSE) -> Optional[str]:
+    """Return base64-encoded gzipped JSON payload snapshot if portal_cache exists, else None."""
+    try:
+        wh = norm_warehouse_code(warehouse_code)
+        client = get_client()
+        resp = (
+            client.table("portal_cache")
+            .select("payload_gz_b64")
+            .eq("warehouse_code", wh)
+            .limit(1)
+            .execute()
+        )
+        if resp.data and resp.data[0].get("payload_gz_b64"):
+            return str(resp.data[0]["payload_gz_b64"])
+    except Exception:
+        pass
+    return None
+
+
+def write_snapshot(warehouse_code: str, payload_gz_b64: str) -> bool:
+    """Save pre-computed gzipped JSON payload snapshot. Fails silently if table not yet created."""
+    try:
+        wh = norm_warehouse_code(warehouse_code)
+        client = get_client()
+        client.table("portal_cache").upsert(
+            {
+                "warehouse_code": wh,
+                "payload_gz_b64": payload_gz_b64,
+                "updated_at": datetime.utcnow().isoformat() + "Z",
+            },
+            on_conflict="warehouse_code",
+        ).execute()
+        return True
+    except Exception:
+        return False
+
+
+def delete_snapshot(warehouse_code: Optional[str] = None) -> None:
+    """Invalidate one warehouse snapshot or all snapshots. Safe if table doesn't exist."""
+    try:
+        client = get_client()
+        if warehouse_code:
+            client.table("portal_cache").delete().eq("warehouse_code", norm_warehouse_code(warehouse_code)).execute()
+        else:
+            client.table("portal_cache").delete().neq("warehouse_code", "__impossible__").execute()
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------------------

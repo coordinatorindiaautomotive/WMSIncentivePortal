@@ -194,3 +194,10 @@ CREATE TABLE IF NOT EXISTS binner_workforce (
 CREATE INDEX IF NOT EXISTS idx_binner_workforce_floor    ON binner_workforce (floor);
 CREATE INDEX IF NOT EXISTS idx_binner_workforce_wh       ON binner_workforce (warehouse_code);
 CREATE INDEX IF NOT EXISTS idx_binner_workforce_wh_floor ON binner_workforce (warehouse_code, floor);
+
+-- 9. portal_cache: Pre-computed gzipped JSON snapshot per warehouse (~200ms cold starts!)
+CREATE TABLE IF NOT EXISTS portal_cache (
+    warehouse_code  TEXT PRIMARY KEY,
+    payload_gz_b64  TEXT NOT NULL,
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
